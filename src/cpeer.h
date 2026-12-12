@@ -4,6 +4,7 @@
 //
 //  Created by Jean-Luc Deltombe (LX3JL) on 10/12/2016.
 //  Copyright © 2016 Jean-Luc Deltombe (LX3JL). All rights reserved.
+//  Copyright 2026 Andy Taylor (MW0MWZ)
 //
 // ----------------------------------------------------------------------------
 //    This file is part of xlxd.
@@ -77,7 +78,7 @@ public:
     
     // reporting
     virtual void WriteXml(std::ofstream &);
-    virtual void GetJsonObject(char *);
+    virtual void GetJsonObject(char *, size_t);
     
 protected:
     // data

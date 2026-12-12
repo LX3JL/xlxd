@@ -4,6 +4,7 @@
 //
 //  Created by Jean-Luc Deltombe (LX3JL) on 13/11/2015.
 //  Copyright © 2015 Jean-Luc Deltombe (LX3JL). All rights reserved.
+//  Copyright 2026 Andy Taylor (MW0MWZ)
 //
 // ----------------------------------------------------------------------------
 //    This file is part of xlxd.
@@ -87,23 +88,22 @@ void CUser::WriteXml(std::ofstream &xmlFile)
     xmlFile << "</STATION>" << std::endl;
 }
 
-void CUser::GetJsonObject(char *Buffer)
+void CUser::GetJsonObject(char *sz, size_t size)
 {
-    char sz[512];
     char mbstr[100];
     char my[16];
     char rpt1[16];
-    
+
+    sz[0] = 0;
     if (std::strftime(mbstr, sizeof(mbstr), "%A %c", std::localtime(&m_LastHeardTime)))
     {
         m_My.GetCallsignString(my);
         m_Rpt1.GetCallsignString(rpt1);
         
-        ::sprintf(sz, "{\"callsign\":\"%s\",\"node\":\"%s\",\"module\":\"%c\",\"time\":\"%s\"}",
+        ::snprintf(sz, size, "{\"callsign\":\"%s\",\"node\":\"%s\",\"module\":\"%c\",\"time\":\"%s\"}",
               my,
               rpt1,
               m_Rpt1.GetModule(),
               mbstr);
-        ::strcat(Buffer, sz);
     }
 }

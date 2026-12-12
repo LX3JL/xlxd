@@ -4,6 +4,7 @@
 //
 //  Created by Jean-Luc Deltombe (LX3JL) on 31/10/2015.
 //  Copyright © 2015 Jean-Luc Deltombe (LX3JL). All rights reserved.
+//  Copyright 2026 Andy Taylor (MW0MWZ)
 //
 // ----------------------------------------------------------------------------
 //    This file is part of xlxd.
@@ -1180,55 +1181,97 @@ void CReflector::WriteXmlFile(std::ofstream &xmlFile)
 ////////////////////////////////////////////////////////////////////////////////////////
 // json helpers
 
+// JSON is built into fixed buffers: an entry that would not fit, with room left for the closing "]}", is left
+// out rather than written past the end, and the commas follow what was actually written
+#define JSON_NBMAX_NODES	250
+#define JSON_ENTRY_MAX		256
+
+static bool JsonAppend(char *Buffer, size_t size, size_t &len, const char *s)
+{
+    size_t n = ::strlen(s);
+    if ( len + n + 3 > size )
+    {
+        return false;
+    }
+    ::memcpy(Buffer + len, s, n + 1);
+    len += n;
+    return true;
+}
+
+static void JsonClose(char *Buffer, size_t len)
+{
+    ::memcpy(Buffer + len, "]}", 3);
+}
+
 void CReflector::SendJsonReflectorObject(CUdpSocket &Socket, CIp &Ip)
 {
 	char Buffer[1024];
  	char cs[CALLSIGN_LEN+1];
  	char mod[8] = "\"A\"";
+    size_t len;
 
  	// get reflector callsign
     m_Callsign.GetCallsign((uint8 *)cs);
     cs[CALLSIGN_LEN] = 0;
 
 	// build string
-	::sprintf(Buffer, "{\"reflector\":\"%s\",\"modules\":[", cs);
+	::snprintf(Buffer, sizeof(Buffer), "{\"reflector\":\"%s\",\"modules\":[", cs);
+    len = ::strlen(Buffer);
     for ( int i = 0; i < NB_OF_MODULES; i++ )
     {
-    	::strcat(Buffer, mod);
-    	mod[1]++;
-        if ( i < NB_OF_MODULES-1 )
+        if ( ((i > 0) && !JsonAppend(Buffer, sizeof(Buffer), len, ",")) ||
+             !JsonAppend(Buffer, sizeof(Buffer), len, mod) )
         {
-        	::strcat(Buffer, ",");
+            break;
         }
+    	mod[1]++;
     }
-    ::strcat(Buffer, "]}");
+    JsonClose(Buffer, len);
 
     // and send
     Socket.Send(Buffer, Ip);
 }
 
-#define JSON_NBMAX_NODES	250
+// one table's entries, as many as fit
+template <class LIST, class ITEM>
+static void JsonAppendEntries(char *Buffer, size_t size, size_t &len, LIST *list, ITEM *(LIST::*get)(int), int max)
+{
+    char entry[JSON_ENTRY_MAX];
+    int written = 0;
+
+    for ( int i = 0; (i < list->GetSize()) && (written < max); i++ )
+    {
+        (list->*get)(i)->GetJsonObject(entry, sizeof(entry));
+        if ( entry[0] == 0 )
+        {
+            continue;
+        }
+        size_t mark = len;
+        if ( ((written > 0) && !JsonAppend(Buffer, size, len, ",")) || !JsonAppend(Buffer, size, len, entry) )
+        {
+            len = mark;
+            Buffer[len] = 0;
+            break;
+        }
+        written++;
+    }
+}
 
 void CReflector::SendJsonNodesObject(CUdpSocket &Socket, CIp &Ip)
 {
-	char Buffer[12+(JSON_NBMAX_NODES*94)];
+	char Buffer[12+(JSON_NBMAX_NODES*96)];
+    size_t len;
 
     // nodes object table
-    ::sprintf(Buffer, "{\"nodes\":[");
+    ::snprintf(Buffer, sizeof(Buffer), "{\"nodes\":[");
+    len = ::strlen(Buffer);
     // lock
     CClients *clients = GetClients();
     // iterate on clients
-    for ( int i = 0; (i < clients->GetSize()) && (i < JSON_NBMAX_NODES); i++ )
-    {
-        clients->GetClient(i)->GetJsonObject(Buffer);
-        if ( i < clients->GetSize()-1 )
-        {
-        	::strcat(Buffer, ",");
-        }
-    }
+    JsonAppendEntries(Buffer, sizeof(Buffer), len, clients, &CClients::GetClient, JSON_NBMAX_NODES);
     // unlock
     ReleaseClients();
-    ::strcat(Buffer, "]}");
+    JsonClose(Buffer, len);
 
     // and send
     //std::cout << Buffer << std::endl;
@@ -1237,26 +1280,21 @@ void CReflector::SendJsonNodesObject(CUdpSocket &Socket, CIp &Ip)
 
 void CReflector::SendJsonStationsObject(CUdpSocket &Socket, CIp &Ip)
 {
-	char Buffer[15+(LASTHEARD_USERS_MAX_SIZE*94)];
+	char Buffer[15+(LASTHEARD_USERS_MAX_SIZE*100)];
+    size_t len;
 
     // stations object table
-    ::sprintf(Buffer, "{\"stations\":[");
+    ::snprintf(Buffer, sizeof(Buffer), "{\"stations\":[");
+    len = ::strlen(Buffer);
 
     // lock
     CUsers *users = GetUsers();
     // iterate on users
-    for ( int i = 0; i < users->GetSize(); i++ )
-    {
-        users->GetUser(i)->GetJsonObject(Buffer);
-        if ( i < users->GetSize()-1 )
-        {
-        	::strcat(Buffer, ",");
-        }
-    }
+    JsonAppendEntries(Buffer, sizeof(Buffer), len, users, &CUsers::GetUser, LASTHEARD_USERS_MAX_SIZE);
     // unlock
     ReleaseUsers();
 
-    ::strcat(Buffer, "]}");
+    JsonClose(Buffer, len);
 
     // and send
     //std::cout << Buffer << std::endl;
@@ -1270,7 +1308,7 @@ void CReflector::SendJsonOnairObject(CUdpSocket &Socket, CIp &Ip, const CCallsig
 
     // onair object
     Callsign.GetCallsignString(sz);
-    ::sprintf(Buffer, "{\"onair\":\"%s\"}", sz);
+    ::snprintf(Buffer, sizeof(Buffer), "{\"onair\":\"%s\"}", sz);
 
     // and send
     //std::cout << Buffer << std::endl;
@@ -1284,7 +1322,7 @@ void CReflector::SendJsonOffairObject(CUdpSocket &Socket, CIp &Ip, const CCallsi
 
     // offair object
     Callsign.GetCallsignString(sz);
-    ::sprintf(Buffer, "{\"offair\":\"%s\"}", sz);
+    ::snprintf(Buffer, sizeof(Buffer), "{\"offair\":\"%s\"}", sz);
 
     // and send
     //std::cout << Buffer << std::endl;

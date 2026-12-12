@@ -400,7 +400,7 @@ XLX Server requires the following ports to be open and forwarded properly:
 | 80 | TCP | HTTP (dashboard) |
 | 443 | TCP | HTTPS (optional) |
 | 8080 | TCP | RepNet (optional) |
-| 10001 | UDP | JSON interface |
+| 10001 | UDP | JSON monitor feed (optional, see below) |
 | 10002 | UDP | XLX interlink |
 | 22 | TCP | SSH |
 | 17000 | UDP | M17 protocol |
@@ -415,6 +415,13 @@ XLX Server requires the following ports to be open and forwarded properly:
 | 12345-12346 | UDP | Icom Terminal |
 | 40000 | UDP | Icom Terminal DV |
 | 21110 | UDP | Yaesu IMRS |
+
+The JSON monitor feed on UDP 10001 is a live push feed for an external monitor
+that subscribes to it. The bundled dashboards do not use it; they read the XML
+report file instead. Expose and forward 10001 only if you run a monitor on
+another host that needs it, and then open it only to that host. Otherwise leave
+it closed: a local monitor reaches it over loopback with no firewall rule, and
+nothing else needs it.
 
 ---
 

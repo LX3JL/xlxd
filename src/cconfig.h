@@ -35,9 +35,9 @@
 //
 // Settings from xlxd.ini, with the main.h values as defaults.
 //
-// Start-up settings (callsign, listen IP, ports, paths) are read once by
-// Load(), before any thread starts, and never change afterwards, so their
-// getters need no lock. Live settings are re-read by Reload() and held in
+// Start-up settings (callsign, listen IP, D-Plus peer login callsign, ports,
+// paths) are read once by Load(), before any thread starts, and never change
+// afterwards, so their getters need no lock. Live settings are re-read by Reload() and held in
 // atomics, so any thread can read them at any time. The transcoder host is
 // live text, so its getter returns a copy under the lock.
 
@@ -58,6 +58,8 @@ public:
     const char *GetListenIp(void) const         { return m_ListenIp.c_str(); }
     uint16 GetPort(const char *) const;
     const char *GetPath(const char *) const;
+    // callsign outbound D-Plus peer links log in with, empty = REFnnn
+    std::string GetDplusPeerLoginCallsign(void) const;
 
     // live settings
     int GetVoiceTos(void) const                 { return m_VoiceTos; }

@@ -45,7 +45,7 @@
 // version -----------------------------------------------------
 #define VERSION_MAJOR                   2
 #define VERSION_MINOR                   7
-#define VERSION_REVISION                0
+#define VERSION_REVISION                1
 
 // global ------------------------------------------------------
 #define RUN_AS_DAEMON
@@ -116,6 +116,7 @@
 #define DPLUS_PEER_KEEPALIVE_TIMEOUT    (DPLUS_PEER_KEEPALIVE_PERIOD*6)     // in seconds
 #define DPLUS_PEER_RECONNECT_PERIOD     5                                   // in seconds
 #define DPLUS_PEER_CONNECT_TIMEOUT      10                                  // in seconds (for handshake)
+#define DPLUS_PEER_LOGIN_CALLSIGN       ""                                  // [ini] callsign for REF peer links, empty = REFnnn
 
 // DCS - timing matched to ircDDBGateway (5s poll, 60s timeout)
 #define DCS_PORT                        30051                               // [ini] UDP port to listen on

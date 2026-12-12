@@ -795,9 +795,12 @@ bool CDmrmmdvmProtocol::IsValidDisconnectPacket(const CBuffer &Buffer, CCallsign
     uint8 tag[] = { 'R','P','T','C','L' };
     
     bool valid = false;
-    if ( (Buffer.size() == 13) && (Buffer.Compare(tag, sizeof(tag)) == 0) )
+    // MMDVM close packet is "RPTCL" (5 bytes) followed by the 4-byte
+    // big-endian repeater ID, 9 bytes in total. The ID starts at offset 5,
+    // not 4 as with the 4-character tags (RPTL/RPTK/RPTC).
+    if ( (Buffer.size() == 9) && (Buffer.Compare(tag, sizeof(tag)) == 0) )
     {
-        uint32 uiRptrId = MAKEDWORD(MAKEWORD(Buffer.data()[7],Buffer.data()[6]),MAKEWORD(Buffer.data()[5],Buffer.data()[4]));
+        uint32 uiRptrId = MAKEDWORD(MAKEWORD(Buffer.data()[8],Buffer.data()[7]),MAKEWORD(Buffer.data()[6],Buffer.data()[5]));
         callsign->SetDmrid(uiRptrId, true);
         callsign->SetModule(MMDVM_MODULE_ID);
         valid = callsign->IsValid();

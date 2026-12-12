@@ -132,6 +132,8 @@ protected:
     void HandleDplusPeerKeepalives(void);
     void HandleDplusPeerConnectionStates(void);
     bool IsRefPeerCallsign(const CCallsign &) const;
+    void SetPeerRpt1(CDvHeaderPacket *, char localModule) const;
+    static bool IsSameCallsignAndModule(const CCallsign &, const CCallsign &);
     CCallsignListItem *FindRefPeerByIp(CPeerCallsignList *, const CIp &);
     void EncodeConnectPacket(CBuffer *);
     void EncodeLoginPacket(CBuffer *, const CCallsign &, char localModule, char remoteModule);
@@ -167,6 +169,10 @@ protected:
 protected:
     // for keep alive
     CTimePoint          m_LastKeepaliveTime;
+
+    // callsign outbound peer links log in to REF reflectors with,
+    // set in Init() and only read after
+    CCallsign           m_PeerLoginCallsign;
 
     // for REF peer handling
     CTimePoint          m_LastDplusPeerLinkTime;

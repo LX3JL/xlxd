@@ -79,6 +79,10 @@ public:
     void ResetConnectTimer(void)                { m_ConnectTime.Now(); }
     double GetConnectDuration(void) const       { return m_ConnectTime.DurationSinceNow(); }
 
+    // a header naming neither this reflector in RPT1 nor in RPT2 is logged once
+    bool HasReportedUnnamedHeader(void) const   { return m_bReportedUnnamedHeader; }
+    void SetReportedUnnamedHeader(void)         { m_bReportedUnnamedHeader = true; }
+
 protected:
     // connection state machine
     int         m_iConnectionState;
@@ -92,6 +96,8 @@ protected:
 
     // connection timing
     CTimePoint  m_ConnectTime;
+
+    bool        m_bReportedUnnamedHeader;
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////

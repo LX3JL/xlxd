@@ -232,7 +232,7 @@ public:
     virtual ~CCodecStream();
     
     // initialization
-    bool Init(uint16, const CIp &);
+    bool Init(uint16, const CIp &, const CIp &);    // port, AMBEd's address, our address
     void Close(void);
     
     // get

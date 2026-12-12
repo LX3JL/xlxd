@@ -35,6 +35,7 @@ CDplusPeer::CDplusPeer()
     m_cLocalModule = ' ';
     m_cRemoteModule = ' ';
     m_uiPort = DPLUS_PORT;
+    m_bReportedUnnamedHeader = false;
 }
 
 CDplusPeer::CDplusPeer(const CCallsign &callsign, const CIp &ip, char *modules, const CVersion &version)
@@ -42,6 +43,7 @@ CDplusPeer::CDplusPeer(const CCallsign &callsign, const CIp &ip, char *modules, 
 {
     m_iConnectionState = DPLUS_PEER_STATE_DISCONNECTED;
     m_uiPort = DPLUS_PORT;
+    m_bReportedUnnamedHeader = false;
 
     // Parse modules string - first char is local, second is remote
     if ( modules != NULL && ::strlen(modules) >= 2 )
@@ -88,6 +90,7 @@ CDplusPeer::CDplusPeer(const CDplusPeer &peer)
     m_cLocalModule = peer.m_cLocalModule;
     m_cRemoteModule = peer.m_cRemoteModule;
     m_uiPort = peer.m_uiPort;
+    m_bReportedUnnamedHeader = peer.m_bReportedUnnamedHeader;
     m_ConnectTime = peer.m_ConnectTime;
 }
 

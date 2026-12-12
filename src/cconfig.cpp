@@ -43,6 +43,7 @@ enum EConfigKind
     KIND_IP,            // IPv4 address
     KIND_HOST,          // IPv4 address or hostname
     KIND_CALLSIGN,      // reflector callsign, XLX + 3 characters
+    KIND_DSTAR_CALLSIGN,// station callsign, 3 to 7 letters and digits, or empty
     KIND_PATH           // absolute file path
 };
 
@@ -66,6 +67,8 @@ static const SConfigKey g_ConfigKeys[] =
 
     { "NETWORK",   "DSCP_MARKING_ENABLE",  KIND_INT,      false, DSCP_MARKING_ENABLE, NULL, 0, 1 },
     { "NETWORK",   "DSCP_VALUE",           KIND_INT,      false, DSCP_VALUE, NULL, 0, 63 },
+
+    { "DPLUS",     "PEER_LOGIN_CALLSIGN",  KIND_DSTAR_CALLSIGN, true, 0, DPLUS_PEER_LOGIN_CALLSIGN, 0, 0 },
 
     { "PORTS",     "DEXTRA_PORT",          KIND_INT,      true,  DEXTRA_PORT, NULL, 1, 65535 },
     { "PORTS",     "DPLUS_PORT",           KIND_INT,      true,  DPLUS_PORT, NULL, 1, 65535 },
@@ -277,6 +280,27 @@ static bool Validate(const SConfigKey &key, const std::string &text, std::string
             *value = callsign;
             return true;
         }
+        case KIND_DSTAR_CALLSIGN:
+        {
+            std::string callsign = Upper(text);
+            bool letter = false;
+            bool digit = false;
+            for ( char c : callsign )
+            {
+                letter |= (::isalpha((unsigned char)c) != 0);
+                digit |= (::isdigit((unsigned char)c) != 0);
+                if ( !::isalnum((unsigned char)c) )
+                {
+                    return false;
+                }
+            }
+            if ( !callsign.empty() && (callsign.size() < 3 || callsign.size() > 7 || !letter || !digit) )
+            {
+                return false;
+            }
+            *value = callsign;
+            return true;
+        }
         case KIND_PATH:
         {
             if ( text.empty() || text[0] != '/' )
@@ -298,6 +322,7 @@ static const char *Range(const SConfigKey &key)
         case KIND_IP:       return "an IPv4 address";
         case KIND_HOST:     return "an IPv4 address or hostname";
         case KIND_CALLSIGN: return "XLX and 3 letters or digits";
+        case KIND_DSTAR_CALLSIGN: return "a callsign of up to 7 characters, or empty";
         case KIND_PATH:     return "a full path, starting with /";
         default:            return NULL;
     }
@@ -526,6 +551,11 @@ std::string CConfig::GetTranscoderHost(void) const
 {
     std::lock_guard<std::mutex> lock(m_Mutex);
     return m_TranscoderHost;
+}
+
+std::string CConfig::GetDplusPeerLoginCallsign(void) const
+{
+    return m_StartValues.at("DPLUS.PEER_LOGIN_CALLSIGN");
 }
 
 uint16 CConfig::GetPort(const char *name) const

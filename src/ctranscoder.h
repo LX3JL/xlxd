@@ -76,6 +76,9 @@ protected:
     // AMBEd's current address, false if it has none
     bool GetIp(CIp *) const;
 
+    // the address our sockets to AMBEd bind to, for AMBEd at this address
+    static CIp LocalIpFor(const CIp &);
+
     // keepalive helpers
     void HandleKeepalives(void);
 
@@ -116,6 +119,8 @@ protected:
     // socket
     uint16          m_uiPort;           // AMBEd port, TRANSCODER_PORT
     CUdpSocket      m_Socket;
+    CIp             m_LocalIp;          // our end, set by Init()
+    bool            m_bSocketOpen;      // Init() has bound m_LocalIp
     std::atomic<bool> m_bConnected;
 
     // time

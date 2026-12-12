@@ -62,6 +62,7 @@ CTranscoder::CTranscoder()
     m_uiPort = TRANSCODER_PORT;
     m_bHaveIp = false;
     m_bKeepaliveNow = false;
+    m_bSocketOpen = false;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////
@@ -84,17 +85,27 @@ bool CTranscoder::Init(void)
 
     // AMBEd's address is set by SetServer()
     m_uiPort = g_Config.GetPort("TRANSCODER_PORT");
+
+    // our end, see LocalIpFor()
+    CIp ambed;
+    m_LocalIp = GetIp(&ambed) ? LocalIpFor(ambed) : g_Reflector.GetListenIp();
+    if ( !(m_LocalIp == g_Reflector.GetListenIp()) )
+    {
+        std::cout << "Transcoder: AMBEd is on this machine, talking to it from " << m_LocalIp << std::endl;
+    }
     
     // create our socket
-    ok = m_Socket.Open(m_uiPort);
+    ok = m_Socket.Open(m_uiPort, m_LocalIp);
     if ( ok )
     {
+        m_bSocketOpen = true;
+
         // start  thread;
         m_pThread = new std::thread(CTranscoder::Thread, this);
     }
     else
     {
-        std::cout << "Error opening socket on port UDP" << m_uiPort << " on ip " << g_Reflector.GetListenIp() << std::endl;
+        std::cout << "Error opening socket on port UDP" << m_uiPort << " on ip " << m_LocalIp << std::endl;
     }
 
     // done
@@ -285,7 +296,7 @@ CCodecStream *CTranscoder::GetStream(CPacketStream *PacketStream, uint8 uiCodecI
 
                 stream = new CCodecStream(PacketStream, m_StreamidOpenStream, uiCodecIn, uiCodecOut1, uiCodecOut2, uiCodecOut3);
 
-                if ( stream->Init(m_PortOpenStream, ip) )
+                if ( stream->Init(m_PortOpenStream, ip, m_LocalIp) )
                 {
                     m_Streams.push_back(stream);
                 }
@@ -433,6 +444,19 @@ static bool Resolve(const std::string &server, CIp *ip)
     return true;
 }
 
+// AMBEd binds its port and the stream ports above it on its LISTEN_IP. On
+// this machine that is a loopback address, and ours on LISTEN_IP 0.0.0.0
+// would take the same ports on it, so we talk to it from another loopback
+// address. Linux routes all of 127.0.0.0/8 to this machine.
+CIp CTranscoder::LocalIpFor(const CIp &ambed)
+{
+    if ( (ntohl(ambed.GetAddr()) >> 24) != 127 )
+    {
+        return g_Reflector.GetListenIp();
+    }
+    return CIp((ambed == CIp("127.0.0.2")) ? "127.0.0.1" : "127.0.0.2");
+}
+
 void CTranscoder::SetServer(const std::string &server)
 {
     // a lookup only when the setting changes, so a hostname is looked up
@@ -459,6 +483,19 @@ void CTranscoder::SetServer(const std::string &server)
         {
             std::cout << ", running without transcoding" << std::endl;
         }
+        return;
+    }
+
+    // our sockets are bound for AMBEd on this machine or on another one
+    if ( m_bSocketOpen && !(LocalIpFor(ip) == m_LocalIp) )
+    {
+        std::cout << "Transcoder: " << server << " needs a restart, AMBEd moves ";
+        std::cout << (((ntohl(ip.GetAddr()) >> 24) == 127) ? "to" : "off") << " this machine";
+        if ( hadIp )
+        {
+            std::cout << ", still using " << oldIp;
+        }
+        std::cout << std::endl;
         return;
     }
 

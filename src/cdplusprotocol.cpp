@@ -34,6 +34,22 @@
 // periodic cleanup interval for stale reject trackers
 #define CLEANUP_CHECK_INTERVAL  5.0     // seconds between cleanup sweeps
 
+// End-of-stream report a REF reflector sends to a linked peer for every stream,
+// on any module: 0A C0 0B followed by 7 bytes. No reply is needed. Returns true
+// when the packet is one of these and comes from one of our DPlus peers.
+static bool IsPeerTxEndReport(const CBuffer &Buffer, const CIp &Ip)
+{
+    if ( Buffer.size() != 10 ||
+         Buffer.data()[0] != 0x0A || Buffer.data()[1] != 0xC0 || Buffer.data()[2] != 0x0B )
+    {
+        return false;
+    }
+    CPeers *peers = g_Reflector.GetPeers();
+    bool isPeer = (peers->FindPeer(Ip, PROTOCOL_DPLUS) != NULL);
+    g_Reflector.ReleasePeers();
+    return isPeer;
+}
+
 ////////////////////////////////////////////////////////////////////////////////////////
 // operation
 
@@ -46,6 +62,10 @@ bool CDplusProtocol::Init(void)
     
     // update the reflector callsign
     m_ReflectorCallsign.PatchCallsign(0, (const uint8 *)"REF", 3);
+
+    // callsign our outbound peer links log in to REF reflectors with
+    std::string login = g_Config.GetDplusPeerLoginCallsign();
+    m_PeerLoginCallsign = login.empty() ? m_ReflectorCallsign : CCallsign(login.c_str());
     
     // create our socket
     ok &= m_Socket.Open(g_Config.GetPort("DPLUS_PORT"));
@@ -98,16 +118,63 @@ void CDplusProtocol::RxTask(void)
             {
                 // Skip gatekeeper for peer connections (we initiated these)
                 bool isPeer = false;
+                bool reportUnnamed = false;
+                CCallsign peerCallsign;
                 {
                     CPeers *peers = g_Reflector.GetPeers();
-                    isPeer = (peers->FindPeer(Ip, PROTOCOL_DPLUS) != NULL);
+                    CPeer *p = peers->FindPeer(Ip, PROTOCOL_DPLUS);
+                    isPeer = (p != NULL);
+
+                    // A REF reflector sends a linked peer the traffic of all its
+                    // modules. Keep only the module we are linked to: RPT1 or RPT2
+                    // is the reflector with that module (e.g. REF020 A), the test
+                    // ircDDBGateway makes. Only for packets from the peer's own
+                    // address and port.
+                    CDplusPeer *dp = dynamic_cast<CDplusPeer *>(p);
+                    if ( (dp != NULL) && (Ip.GetPort() == htons(dp->GetPort())) )
+                    {
+                        CCallsign linked = dp->GetCallsign();
+                        linked.SetModule(dp->GetRemoteModule());
+                        const CCallsign &rpt1 = Header->GetRpt1Callsign();
+                        const CCallsign &rpt2 = Header->GetRpt2Callsign();
+                        if ( !IsSameCallsignAndModule(rpt1, linked) &&
+                             !IsSameCallsignAndModule(rpt2, linked) )
+                        {
+                            if ( rpt1.HasSameCallsign(linked) || rpt2.HasSameCallsign(linked) )
+                            {
+                                // another module of the same reflector
+                                delete Header;
+                                Header = NULL;
+                            }
+                            else if ( !dp->HasReportedUnnamedHeader() )
+                            {
+                                // the reflector does not name itself, so its module
+                                // can't be told: accept it as before, and say so once
+                                dp->SetReportedUnnamedHeader();
+                                reportUnnamed = true;
+                                peerCallsign = dp->GetCallsign();
+                            }
+                        }
+                    }
                     g_Reflector.ReleasePeers();
+                }
+
+                if ( reportUnnamed )
+                {
+                    std::cout << "DPlus peer " << peerCallsign << " sent a header with RPT1 "
+                              << Header->GetRpt1Callsign() << " and RPT2 " << Header->GetRpt2Callsign()
+                              << ", neither is " << peerCallsign
+                              << ": traffic from all its modules is accepted, check its name in xlxd.interlink" << std::endl;
                 }
 
                 // Peer traffic bypasses MayTransmit by design, but is
                 // still subject to the per-callsign loop block — see
                 // cysfprotocol.cpp for the rationale.
-                if ( isPeer )
+                if ( Header == NULL )
+                {
+                    // not the module we are linked to
+                }
+                else if ( isPeer )
                 {
                     if ( g_GateKeeper.IsCallsignLoopBlocked(
                             Header->GetMyCallsign(), "DPlus peer") )
@@ -151,7 +218,7 @@ void CDplusProtocol::RxTask(void)
                     // This is the connect echo - send login packet with local and remote modules
                     std::cout << "DPlus connect echo from peer " << dplusPeer->GetCallsign() << std::endl;
                     CBuffer loginBuffer;
-                    EncodeLoginPacket(&loginBuffer, GetReflectorCallsign(),
+                    EncodeLoginPacket(&loginBuffer, m_PeerLoginCallsign,
                                       dplusPeer->GetLocalModule(), dplusPeer->GetRemoteModule());
                     m_Socket.Send(loginBuffer, Ip, dplusPeer->GetPort());
                     dplusPeer->SetConnectionState(DPLUS_PEER_STATE_LOGGING_IN);
@@ -347,6 +414,10 @@ void CDplusProtocol::RxTask(void)
                 }
             }
             g_Reflector.ReleaseClients();
+        }
+        else if ( IsPeerTxEndReport(Buffer, Ip) )
+        {
+            // end-of-stream report from a REF peer, nothing to do
         }
         else
         {
@@ -874,6 +945,7 @@ void CDplusProtocol::HandleQueue(void)
 
                 CDvHeaderPacket peerHeader((const CDvHeaderPacket &)*packet);
                 peerHeader.SetRpt2Module(dplusPeer->GetRemoteModule());
+                SetPeerRpt1(&peerHeader, dplusPeer->GetLocalModule());
                 CBuffer peerBuffer;
                 if ( EncodeDvPacket(peerHeader, &peerBuffer) )
                 {
@@ -922,6 +994,7 @@ void CDplusProtocol::HandleQueue(void)
                     {
                         CDvHeaderPacket packet2(cachedHeader);
                         packet2.SetRpt2Module(dplusPeer->GetRemoteModule());
+                        SetPeerRpt1(&packet2, dplusPeer->GetLocalModule());
                         CBuffer headerBuffer;
                         if ( EncodeDvPacket(packet2, &headerBuffer) )
                         {
@@ -1138,11 +1211,11 @@ void CDplusProtocol::SendPeerLinkAnnouncement(CDplusPeer *peer)
     // RPT1 = our callsign with local module
     // RPT2 = remote reflector with remote module
     // MY = our callsign
-    CCallsign rpt1 = GetReflectorCallsign();
+    CCallsign rpt1 = m_PeerLoginCallsign;
     rpt1.SetModule(peer->GetLocalModule());
     CCallsign rpt2 = peer->GetCallsign();
     rpt2.SetModule(peer->GetRemoteModule());
-    CCallsign my = GetReflectorCallsign();
+    CCallsign my = m_PeerLoginCallsign;
     my.SetModule(peer->GetLocalModule());
 
     CDvHeaderPacket header(my, CCallsign("CQCQCQ"), rpt1, rpt2, streamId, 0);
@@ -1224,13 +1297,16 @@ void CDplusProtocol::EncodeConnectPacket(CBuffer *Buffer)
 
 void CDplusProtocol::EncodeLoginPacket(CBuffer *Buffer, const CCallsign &Callsign, char localModule, char remoteModule)
 {
-    // Login packet: 0x1C,0xC0,0x04,0x00 + callsign (8 bytes) + remote module + padding (15 bytes)
-    // Format: [4-byte header][8-byte callsign with local module in byte 7][remote module][15 bytes padding]
-    // - Local module goes in callsign position 7 (byte 11 of packet)
-    // - Remote/target module goes at byte 12
+    // Login packet (28 bytes):
+    // [0-3]   0x1C,0xC0,0x04,0x00
+    // [4-11]  callsign (8 bytes, local module/band in byte 11)
+    // [12]    remote module
+    // [13-19] zero padding
+    // [20-27] client ID "DV019999" (what DPlus gateways send)
     uint8 tag[] = { 0x1C,0xC0,0x04,0x00 };
     uint8 callsign[8];
-    uint8 padding[15];
+    uint8 padding[7];
+    static const char clientId[] = "DV019999";     // 8 chars, no terminator sent
 
     // Get callsign as 8 bytes, space-padded
     Callsign.GetCallsign(callsign);
@@ -1241,14 +1317,13 @@ void CDplusProtocol::EncodeLoginPacket(CBuffer *Buffer, const CCallsign &Callsig
         callsign[7] = (uint8)localModule;
     }
 
-    // Zero the padding
     ::memset(padding, 0, sizeof(padding));
 
     Buffer->Set(tag, sizeof(tag));
     Buffer->Append(callsign, sizeof(callsign));
-    // Append remote/target module at byte 12
     Buffer->Append((uint8)remoteModule);
     Buffer->Append(padding, sizeof(padding));
+    Buffer->Append((uint8 *)clientId, sizeof(clientId) - 1);
 }
 
 void CDplusProtocol::EncodeLinkPacket(CBuffer *Buffer, char module)
@@ -1274,6 +1349,21 @@ bool CDplusProtocol::IsValidLoginNackPacket(const CBuffer &Buffer)
 
 ////////////////////////////////////////////////////////////////////////////////////////
 // REF peer helpers
+
+// REF reflectors only accept traffic from a dongle-type link whose RPT1 is the
+// callsign it logged in with, plus its module. Replaces the originating RPT1
+// (e.g. DCS020 G) on headers sent to a REF peer.
+void CDplusProtocol::SetPeerRpt1(CDvHeaderPacket *header, char localModule) const
+{
+    CCallsign rpt1 = m_PeerLoginCallsign;
+    rpt1.SetModule(localModule);
+    header->SetRpt1Callsign(rpt1);
+}
+
+bool CDplusProtocol::IsSameCallsignAndModule(const CCallsign &a, const CCallsign &b)
+{
+    return a.HasSameCallsign(b) && (a.GetModule() == b.GetModule());
+}
 
 bool CDplusProtocol::IsRefPeerCallsign(const CCallsign &callsign) const
 {

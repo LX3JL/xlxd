@@ -400,7 +400,7 @@ XLX Server requires the following ports to be open and forwarded properly:
 | 80 | TCP | HTTP (dashboard) |
 | 443 | TCP | HTTPS (optional) |
 | 8080 | TCP | RepNet (optional) |
-| 10001 | UDP | JSON monitor feed (optional, see below) |
+| 10001 | UDP | JSON monitor feed (off by default, see below) |
 | 10002 | UDP | XLX interlink |
 | 22 | TCP | SSH |
 | 17000 | UDP | M17 protocol |
@@ -418,10 +418,47 @@ XLX Server requires the following ports to be open and forwarded properly:
 
 The JSON monitor feed on UDP 10001 is a live push feed for an external monitor
 that subscribes to it. The bundled dashboards do not use it; they read the XML
-report file instead. Expose and forward 10001 only if you run a monitor on
-another host that needs it, and then open it only to that host. Otherwise leave
-it closed: a local monitor reaches it over loopback with no firewall rule, and
-nothing else needs it.
+report file instead.
+
+It is **off by default** and stays off until you turn it on in the `[JSON]`
+section of `xlxd.ini`:
+
+```ini
+[JSON]
+ENABLE=1
+BIND_IP=127.0.0.1
+APIKEY=<a long random key, e.g. the output of: openssl rand -hex 32>
+```
+
+`ENABLE` and `APIKEY` are both required: with `ENABLE=0`, or with no `APIKEY`
+set, nothing listens on the port at all. The key must be 32 to 256 printable
+characters with no spaces. A monitor subscribes by sending `hello <APIKEY>`;
+any request with a wrong or missing key is ignored with no reply, so the key
+cannot be found by probing.
+
+Sessions are kept alive by the client: after `hello`, it should send
+`ping <APIKEY>` about every 30 seconds. A connection that goes 120 seconds
+without a valid `ping` (or `hello`) is dropped and must re-send `hello` to
+resume. Updates are sent only to the address that authenticated, and only that
+address, with the key, can end the session by sending `bye <APIKEY>`.
+
+`BIND_IP` sets which address the feed listens on. The default `127.0.0.1`
+reaches only this machine, which suits a dashboard or monitor running locally
+and needs no firewall rule. Use `0.0.0.0` for every interface, or a specific
+address (such as a VPN or tunnel IP) to expose it on just that one. It is
+separate from the reflector's own `LISTEN_IP`. All three settings need a
+restart to take effect, and `xlxd.ini` should be readable only by root so the
+key stays private.
+
+The key and the feed travel as plain text. On the default loopback address
+that never leaves the machine; if you bind it to a network address, carry it
+inside a VPN or tunnel, or at least firewall the port to the monitor's address,
+as anyone who can see the traffic can read the key.
+
+Expose and forward 10001 only if you run a monitor on another host that needs
+it, and then open it only to that host. Otherwise leave it closed: a local
+monitor reaches it over loopback with no firewall rule, and nothing else needs
+it.
 
 ---
 

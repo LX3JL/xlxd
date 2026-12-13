@@ -117,14 +117,17 @@ void CClient::GetJsonObject(char *sz, size_t size)
     char cs[16];
 
     sz[0] = 0;
-    if (std::strftime(mbstr, sizeof(mbstr), "%A %c", std::localtime(&m_LastHeardTime)))
+    struct tm tmv;
+    if ((::localtime_r(&m_LastHeardTime, &tmv) != NULL) && std::strftime(mbstr, sizeof(mbstr), "%A %c", &tmv))
     {
         m_Callsign.GetCallsignString(cs);
+        CCallsign::JsonSafe(cs);
+        CCallsign::JsonSafe(mbstr);
 
         ::snprintf(sz, size, "{\"callsign\":\"%s\",\"module\":\"%c\",\"linkedto\":\"%c\",\"time\":\"%s\"}",
                   cs,
-                  m_Callsign.GetModule(),
-                  m_ReflectorModule,
+                  CCallsign::JsonSafe(m_Callsign.GetModule()),
+                  CCallsign::JsonSafe(m_ReflectorModule),
                   mbstr);
     }
 }

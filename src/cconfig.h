@@ -60,6 +60,11 @@ public:
     const char *GetPath(const char *) const;
     // callsign outbound D-Plus peer links log in with, empty = REFnnn
     std::string GetDplusPeerLoginCallsign(void) const;
+    // UDP JSON monitor feed: enabled, and the key a monitor must present
+    // (empty = off). Both are start-up settings, fixed after Load().
+    bool IsJsonEnabled(void) const;
+    const char *GetJsonBindIp(void) const;
+    std::string GetJsonApiKey(void) const;
 
     // live settings
     int GetVoiceTos(void) const                 { return m_VoiceTos; }

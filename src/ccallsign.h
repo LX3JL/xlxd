@@ -4,6 +4,7 @@
 //
 //  Created by Jean-Luc Deltombe (LX3JL) on 31/10/2015.
 //  Copyright © 2015 Jean-Luc Deltombe (LX3JL). All rights reserved.
+//  Copyright 2026 Andy Taylor (MW0MWZ)
 //
 // ----------------------------------------------------------------------------
 //    This file is part of xlxd.
@@ -70,6 +71,9 @@ public:
     // get
     void GetCallsign(uint8 *) const;
     void GetCallsignString(char *) const;
+    // text and characters made safe to put inside a JSON string
+    static void JsonSafe(char *);
+    static char JsonSafe(char);
     uint32 GetDmrid(void) const             { return m_uiDmrid; }
     void GetSuffix(uint8 *) const;
     char GetModule(void) const              { return m_Module; }

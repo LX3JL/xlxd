@@ -4,6 +4,7 @@
 //
 //  Created by Jean-Luc Deltombe (LX3JL) on 31/10/2015.
 //  Copyright © 2015 Jean-Luc Deltombe (LX3JL). All rights reserved.
+//  Copyright 2026 Andy Taylor (MW0MWZ)
 //
 // ----------------------------------------------------------------------------
 //    This file is part of xlxd.
@@ -344,6 +345,21 @@ void CCallsign::GetCallsign(uint8 *buffer) const
     if ( HasModule() )
     {
         buffer[sizeof(m_Callsign)-1] = m_Module;
+    }
+}
+
+// anything that could end or escape a JSON string, or is not printable ASCII,
+// becomes '?'
+char CCallsign::JsonSafe(char c)
+{
+    return ( (c < ' ') || (c > '~') || (c == '"') || (c == '\\') ) ? '?' : c;
+}
+
+void CCallsign::JsonSafe(char *sz)
+{
+    for ( ; *sz != 0; sz++ )
+    {
+        *sz = JsonSafe(*sz);
     }
 }
 

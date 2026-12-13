@@ -4,6 +4,7 @@
 //
 //  Created by Jean-Luc Deltombe (LX3JL) on 31/10/2015.
 //  Copyright © 2015 Jean-Luc Deltombe (LX3JL). All rights reserved.
+//  Copyright 2026 Andy Taylor (MW0MWZ)
 //
 // ----------------------------------------------------------------------------
 //    This file is part of xlxd.
@@ -142,6 +143,8 @@ protected:
     void SendJsonOnairObject(CUdpSocket &, CIp &, const CCallsign &);
     void SendJsonOffairObject(CUdpSocket &, CIp &, const CCallsign &);
     
+    void PushNotification(const CNotification &);
+
     // MAC address helpers
     bool UpdateListenMac(void);
     
@@ -169,6 +172,7 @@ protected:
     std::array<std::thread *, NB_OF_MODULES> m_RouterThreads;
     std::thread    *m_XmlReportThread;
     std::thread    *m_JsonReportThread;
+    std::atomic<bool> m_bJsonRunning;   // notifications are only queued while the JSON thread runs
     
     // notifications
     CNotificationQueue  m_Notifications;

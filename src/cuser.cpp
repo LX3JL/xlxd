@@ -95,15 +95,19 @@ void CUser::GetJsonObject(char *sz, size_t size)
     char rpt1[16];
 
     sz[0] = 0;
-    if (std::strftime(mbstr, sizeof(mbstr), "%A %c", std::localtime(&m_LastHeardTime)))
+    struct tm tmv;
+    if ((::localtime_r(&m_LastHeardTime, &tmv) != NULL) && std::strftime(mbstr, sizeof(mbstr), "%A %c", &tmv))
     {
         m_My.GetCallsignString(my);
         m_Rpt1.GetCallsignString(rpt1);
+        CCallsign::JsonSafe(my);
+        CCallsign::JsonSafe(rpt1);
+        CCallsign::JsonSafe(mbstr);
         
         ::snprintf(sz, size, "{\"callsign\":\"%s\",\"node\":\"%s\",\"module\":\"%c\",\"time\":\"%s\"}",
               my,
               rpt1,
-              m_Rpt1.GetModule(),
+              CCallsign::JsonSafe(m_Rpt1.GetModule()),
               mbstr);
     }
 }

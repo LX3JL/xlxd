@@ -797,11 +797,15 @@ void CReflector::RouterThread(CReflector *This, CPacketStream *streamIn)
             // iterate on all protocols
             for ( int i = 0; i < This->m_Protocols.Size(); i++ )
             {
+                // get protocol (NULL = disabled in this build, skip it)
+                CProtocol *protocol = This->m_Protocols.GetProtocol(i);
+                if ( protocol == NULL )
+                {
+                    continue;
+                }
+
                 // duplicate packet
                 CPacket *packetClone = packet->Duplicate();
-
-                // get protocol
-                CProtocol *protocol = This->m_Protocols.GetProtocol(i);
 
                 // if packet is header, update RPT2 according to protocol
                 if ( packetClone->IsDvHeader() )

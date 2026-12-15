@@ -67,6 +67,46 @@ CProtocols::~CProtocols()
 ////////////////////////////////////////////////////////////////////////////////////////
 // initialization
 
+////////////////////////////////////////////////////////////////////////////////////////
+// single-mode build: only the slots marked true are created. A slot left
+// false gets no object, opens no socket, accepts no links and creates no
+// peers, and the router skips it.
+//
+//   D-Star : 0 DEXTRA, 1 DPLUS, 2 DCS, 7 G3
+//   DMR    : 4 DMRPLUS, 5 DMRMMDVM
+//   YSF    : 6 YSF, 8 IMRS
+//   M17    : 9    NXDN : 10    P25 : 11
+//   XLX interlink (carries every mode) : 3
+
+static const bool g_ProtocolEnabled[NB_OF_PROTOCOLS] =
+{
+    false,  //  0 DEXTRA
+    false,  //  1 DPLUS
+    false,  //  2 DCS
+    false,  //  3 XLX interlink
+    false,   //  4 DMRPLUS
+    false,   //  5 DMRMMDVM
+    true,  //  6 YSF
+    false,  //  7 G3
+    false,  //  8 IMRS
+    false,  //  9 M17
+    false,  // 10 NXDN
+    false,  // 11 P25
+};
+
+template <class T>
+static bool CreateProtocol(std::array<CProtocol *, NB_OF_PROTOCOLS> &slots, int i)
+{
+    delete slots[i];
+    slots[i] = NULL;
+    if ( !g_ProtocolEnabled[i] )
+    {
+        return true;            // disabled is not a failure
+    }
+    slots[i] = new T;
+    return slots[i]->Init();
+}
+
 bool CProtocols::Init(void)
 {
     bool ok = true;
@@ -74,64 +114,40 @@ bool CProtocols::Init(void)
     m_Mutex.lock();
     {
         // create and initialize DEXTRA
-        delete m_Protocols[0];
-        m_Protocols[0] = new CDextraProtocol;
-        ok &= m_Protocols[0]->Init();
+        ok &= CreateProtocol<CDextraProtocol>(m_Protocols, 0);
         
         // create and initialize DPLUS
-        delete m_Protocols[1];
-        m_Protocols[1] = new CDplusProtocol;
-        ok &= m_Protocols[1]->Init();
+        ok &= CreateProtocol<CDplusProtocol>(m_Protocols, 1);
         
         // create and initialize DCS
-        delete m_Protocols[2];
-        m_Protocols[2] = new CDcsProtocol;
-        ok &= m_Protocols[2]->Init();
+        ok &= CreateProtocol<CDcsProtocol>(m_Protocols, 2);
         
         // create and initialize XLX - interlink
-        delete m_Protocols[3];
-        m_Protocols[3] = new CXlxProtocol;
-        ok &= m_Protocols[3]->Init();
+        ok &= CreateProtocol<CXlxProtocol>(m_Protocols, 3);
         
         // create and initialize DMRPLUS
-        delete m_Protocols[4];
-        m_Protocols[4] = new CDmrplusProtocol;
-        ok &= m_Protocols[4]->Init();
+        ok &= CreateProtocol<CDmrplusProtocol>(m_Protocols, 4);
         
         // create and initialize DMRMMDVM
-        delete m_Protocols[5];
-        m_Protocols[5] = new CDmrmmdvmProtocol;
-        ok &= m_Protocols[5]->Init();
+        ok &= CreateProtocol<CDmrmmdvmProtocol>(m_Protocols, 5);
         
         // create and initialize YSF
-        delete m_Protocols[6];
-        m_Protocols[6] = new CYsfProtocol;
-        ok &= m_Protocols[6]->Init();
+        ok &= CreateProtocol<CYsfProtocol>(m_Protocols, 6);
 
         // create and initialize G3
-        delete m_Protocols[7];
-        m_Protocols[7] = new CG3Protocol;
-        ok &= m_Protocols[7]->Init();
+        ok &= CreateProtocol<CG3Protocol>(m_Protocols, 7);
 
         // create and initialize IMRS
-        delete m_Protocols[8];
-        m_Protocols[8] = new CImrsProtocol;
-        ok &= m_Protocols[8]->Init();
+        ok &= CreateProtocol<CImrsProtocol>(m_Protocols, 8);
 
         // create and initialize M17
-        delete m_Protocols[9];
-        m_Protocols[9] = new CM17Protocol;
-        ok &= m_Protocols[9]->Init();
+        ok &= CreateProtocol<CM17Protocol>(m_Protocols, 9);
 
         // create and initialize NXDN (peer-only)
-        delete m_Protocols[10];
-        m_Protocols[10] = new CNxdnProtocol;
-        ok &= m_Protocols[10]->Init();
+        ok &= CreateProtocol<CNxdnProtocol>(m_Protocols, 10);
 
         // create and initialize P25 (peer-only)
-        delete m_Protocols[11];
-        m_Protocols[11] = new CP25Protocol;
-        ok &= m_Protocols[11]->Init();
+        ok &= CreateProtocol<CP25Protocol>(m_Protocols, 11);
     }
     m_Mutex.unlock();
    
@@ -145,7 +161,10 @@ void CProtocols::Close(void)
     {
         for ( int i = 0; i < m_Protocols.size(); i++ )
         {
-            m_Protocols[i]->Close();
+            if ( m_Protocols[i] != NULL )
+            {
+                m_Protocols[i]->Close();
+            }
         }
     }
     m_Mutex.unlock();

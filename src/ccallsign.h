@@ -85,6 +85,7 @@ public:
     bool HasSameModule(const CCallsign &) const;
    
     // operators
+    CCallsign &operator =(const CCallsign &) = default;
     bool operator ==(const CCallsign &) const;
     bool operator <(const CCallsign &) const;
     operator const char *() const;
@@ -100,7 +101,7 @@ protected:
     char    m_Callsign[CALLSIGN_LEN];
     char    m_Suffix[CALLSUFFIX_LEN];
     char    m_Module;
-    char	m_sz[CALLSIGN_LEN+CALLSUFFIX_LEN+5];
+    mutable char m_sz[CALLSIGN_LEN+CALLSUFFIX_LEN+5] = {};
     uint32  m_uiDmrid;
 };
 

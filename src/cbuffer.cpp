@@ -4,6 +4,8 @@
 //
 //  Created by Jean-Luc Deltombe (LX3JL) on 02/11/2015.
 //  Copyright © 2015 Jean-Luc Deltombe (LX3JL). All rights reserved.
+//  Copyright (c) 2026 Luc Engelmann (LX1IQ)
+//  Maintenance and further development of XLX.
 //
 // ----------------------------------------------------------------------------
 //    This file is part of xlxd.
@@ -66,42 +68,44 @@ void CBuffer::SetFromAsciiHex(const char *sz, int len)
 
 void CBuffer::Append(const uint8 *buffer, int len)
 {
-    int n = (int)size();
-    resize(n+len);
+    const size_type n = size();
+    if ( len == 0 ) return;
+    resize(n + static_cast<size_type>(len));
     ::memcpy(&(data()[n]), buffer, len);
 }
 
 void CBuffer::Append(uint8 ui, int len)
 {
-    int n = (int)size();
-    resize(n+len);
+    const size_type n = size();
+    if ( len == 0 ) return;
+    resize(n + static_cast<size_type>(len));
     ::memset(&(data()[n]), ui, len);
 }
 
 void CBuffer::Append(uint8 ui)
 {
-    int n = (int)size();
+    const size_type n = size();
     resize(n+sizeof(uint8));
     ::memcpy(&(data()[n]), &ui, sizeof(uint8));
 }
 
 void CBuffer::Append(uint16 ui)
 {
-    int n = (int)size();
+    const size_type n = size();
     resize(n+sizeof(uint16));
     ::memcpy(&(data()[n]), &ui, sizeof(uint16));
 }
 
 void CBuffer::Append(uint32 ui)
 {
-    int n = (int)size();
+    const size_type n = size();
     resize(n+sizeof(uint32));
     ::memcpy(&(data()[n]), &ui, sizeof(uint32));
 }
 
 void CBuffer::Append(const char *sz)
 {
-    Append((uint8 *)sz, (int)strlen(sz));
+    insert(end(), sz, sz + ::strlen(sz));
     Append((uint8)0x00);
 }
 
@@ -145,11 +149,17 @@ void CBuffer::ReplaceAt(int i, uint32 ui)
 
 void CBuffer::ReplaceAt(int i, const uint8 *ptr, int len)
 {
-    if ( size() < (i+len) )
+    const size_type pos = static_cast<size_type>(i);
+    const size_type count = static_cast<size_type>(len);
+    const size_type endPos = pos + count;
+    if ( size() < endPos )
     {
-        resize(i+len);
+        resize(endPos);
     }
-    ::memcpy(&(data()[i]), ptr, len);
+    if ( count != 0 )
+    {
+        ::memcpy(data() + pos, ptr, count);
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////
@@ -157,22 +167,22 @@ void CBuffer::ReplaceAt(int i, const uint8 *ptr, int len)
 
 int CBuffer::Compare(const uint8 *buffer, int len) const
 {
-    int result = -1;
-    if ( size() >= len )
-    {
-        result = ::memcmp(data(), buffer, len);
-    }
-    return result;
+    return Compare(buffer, 0, len);
 }
 
 int CBuffer::Compare(const uint8 *buffer, int off, int len) const
 {
-    int result = -1;
-    if ( size() >= (off+len) )
+    if ( (off < 0) || (len < 0) )
     {
-        result = ::memcmp(&(data()[off]), buffer, len);
+        return -1;
     }
-    return result;
+    const size_type pos = static_cast<size_type>(off);
+    const size_type count = static_cast<size_type>(len);
+    if ( (pos > size()) || (count > size() - pos) )
+    {
+        return -1;
+    }
+    return count == 0 ? 0 : ::memcmp(data() + pos, buffer, count);
 }
 
 
@@ -208,7 +218,7 @@ CBuffer::operator const char *() const
 void CBuffer::DebugDump(std::ofstream &debugout) const
 {
     // dump an hex line
-    for ( int i = 0; i < size(); i++ )
+    for ( size_type i = 0; i < size(); i++ )
     {
         char sz[16];
         //sprintf(sz, "%02X", data()[i]);
@@ -228,7 +238,7 @@ void CBuffer::DebugDump(std::ofstream &debugout) const
 void CBuffer::DebugDumpAscii(std::ofstream &debugout) const
 {
     // dump an ascii line
-    for ( int i = 0; i < size(); i++ )
+    for ( size_type i = 0; i < size(); i++ )
     {
         char c = data()[i];
         if ( isascii(c) )

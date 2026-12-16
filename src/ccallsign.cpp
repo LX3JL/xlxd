@@ -5,6 +5,8 @@
 //  Created by Jean-Luc Deltombe (LX3JL) on 31/10/2015.
 //  Copyright © 2015 Jean-Luc Deltombe (LX3JL). All rights reserved.
 //  Copyright 2026 Andy Taylor (MW0MWZ)
+//  Copyright (c) 2026 Luc Engelmann (LX1IQ)
+//  Maintenance and further development of XLX.
 //
 // ----------------------------------------------------------------------------
 //    This file is part of xlxd.
@@ -26,6 +28,7 @@
 #include "main.h"
 #include <string.h>
 #include <cctype>
+#include <cstddef>
 #include "cdmriddirfile.h"
 #include "cdmriddirhttp.h"
 #include "ysfdefines.h"
@@ -186,7 +189,7 @@ void CCallsign::SetCallsign(const uint8 *buffer, int len, bool UpdateDmrid)
     ::memset(m_Callsign, ' ', sizeof(m_Callsign));
     m_Module = ' ';
     ::memcpy(m_Callsign, buffer, MIN(len, sizeof(m_Callsign)-1));
-    for ( int i = 0; i < sizeof(m_Callsign); i++ )
+    for ( std::size_t i = 0; i < sizeof(m_Callsign); i++ )
     {
         if ( m_Callsign[i] == 0 )
         {
@@ -209,7 +212,7 @@ void CCallsign::SetCallsign(const uint8 *buffer, int len, bool UpdateDmrid)
 
 void CCallsign::SetYsfCallsign(const char *sz)
 {
-    int i;
+    std::size_t i;
 
     // reset object
     ::memset(m_Callsign, ' ', sizeof(m_Callsign));
@@ -226,7 +229,7 @@ void CCallsign::SetYsfCallsign(const char *sz)
     if ( (sz[i] == '/') || (sz[i] == '-') )
     {
         i++;
-        int j =  0;
+        std::size_t j =  0;
         for ( ; (i < YSF_CALLSIGN_LENGTH) && (j < sizeof(m_Suffix)); i++ )
         {
             m_Suffix[j++] = sz[i];
@@ -365,7 +368,7 @@ void CCallsign::JsonSafe(char *sz)
 
 void CCallsign::GetCallsignString(char *sz) const
 {
-    int i;
+    std::size_t i;
     for ( i = 0; (i < sizeof(m_Callsign)) && (m_Callsign[i] != ' '); i++ )
     {
         sz[i] = m_Callsign[i];
@@ -391,7 +394,7 @@ bool CCallsign::HasSameCallsignWithWildcard(const CCallsign &callsign) const
     bool same = true;
     bool done = false;
     
-    for ( int i = 0; (i < sizeof(m_Callsign)) && same && !done; i++ )
+    for ( std::size_t i = 0; (i < sizeof(m_Callsign)) && same && !done; i++ )
     {
         if ( !(done = ((m_Callsign[i] == '*') || (callsign[i] == '*'))) )
         {
@@ -430,7 +433,7 @@ bool CCallsign::operator <(const CCallsign &callsign) const
 
 CCallsign::operator const char *() const
 {
-	char *sz = (char *)(const char *)m_sz;
+    char *sz = m_sz;
 	
 	// empty
 	::memset(sz, 0, sizeof(m_sz));	
@@ -446,7 +449,9 @@ CCallsign::operator const char *() const
     if ( HasSuffix() )
     {
         ::strcat(sz, " / ");
-        ::strncat(sz, m_Suffix, sizeof(m_Suffix));
+        static_assert(sizeof(m_sz) >= sizeof(m_Callsign) + 1 + 3 + sizeof(m_Suffix) + 1,
+                      "Display must fit callsign, module, separator, suffix and terminator");
+        ::strncat(sz, m_Suffix, CALLSUFFIX_LEN);
     }  
       
     // done

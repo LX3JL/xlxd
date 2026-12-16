@@ -5,6 +5,8 @@
 //  Created by Jean-Luc Deltombe (LX3JL) on 31/10/2015.
 //  Copyright © 2015 Jean-Luc Deltombe (LX3JL). All rights reserved.
 //  Copyright 2026 Andy Taylor (MW0MWZ)
+//  Copyright (c) 2026 Luc Engelmann (LX1IQ)
+//  Maintenance and further development of XLX.
 //
 // ----------------------------------------------------------------------------
 //    This file is part of xlxd.
@@ -85,6 +87,7 @@ public:
     bool HasSameModule(const CCallsign &) const;
    
     // operators
+    CCallsign &operator =(const CCallsign &) = default;
     bool operator ==(const CCallsign &) const;
     bool operator <(const CCallsign &) const;
     operator const char *() const;
@@ -100,7 +103,7 @@ protected:
     char    m_Callsign[CALLSIGN_LEN];
     char    m_Suffix[CALLSUFFIX_LEN];
     char    m_Module;
-    char	m_sz[CALLSIGN_LEN+CALLSUFFIX_LEN+5];
+    mutable char m_sz[CALLSIGN_LEN+CALLSUFFIX_LEN+5] = {};
     uint32  m_uiDmrid;
 };
 

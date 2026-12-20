@@ -247,7 +247,7 @@ protected:
     // stats reader could safely take the lock too. The sid value itself
     // comes from the process-wide CProtocol::AllocateGlobalStreamIdNonce.
     mutable std::mutex                m_SourceStatesMutex;
-    std::map<uint64_t, uint32>        m_SourceStates;
+    std::map<CIp, uint32>        m_SourceStates;
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////

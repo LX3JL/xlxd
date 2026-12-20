@@ -220,6 +220,10 @@ bool CCodecStream::Init(uint16 uiPort, const CIp &Ip, const CIp &LocalIp)
     // reset stop flag
     m_bStopThread = false;
     
+    // AMBEd's control and codec stream endpoints are IPv4.
+    if ( Ip.GetFamily() != AF_INET || LocalIp.GetFamily() != AF_INET )
+        return false;
+
     // AMBEd's address when the stream opened
     m_Ip = Ip;
     m_uiPort = uiPort;

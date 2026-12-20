@@ -4,6 +4,10 @@
 #  one line per entry
 #  each entry specifies a remote reflector to peer with
 #
+#  IPv6 addresses without a port can be written as 2001:db8::270.
+#  Use brackets with a port, for example [2001:db8::42]:42000.
+#  For hostnames, see ADDRESS_FAMILY in xlxd.ini.
+#
 #  XLX REFLECTOR PEERING
 #  =====================
 #  format:

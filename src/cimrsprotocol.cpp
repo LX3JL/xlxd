@@ -933,7 +933,7 @@ bool CImrsProtocol::EncodeDvLastPacket(const CDvHeaderPacket &Header, const CDvL
 
 uint32 CImrsProtocol::IpToStreamId(const CIp &ip) const
 {
-    return ip.GetAddr() ^ (uint32)(MAKEDWORD(ip.GetPort(), ip.GetPort()));
+    return EndpointStreamId(ip);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////

@@ -25,47 +25,55 @@
 #ifndef cip_h
 #define cip_h
 
-
-////////////////////////////////////////////////////////////////////////////////////////
-// class
+#include <netinet/in.h>
+#include <string>
+#include <vector>
 
 class CIp
 {
 public:
-    // constructors
-    CIp();
-    //CIp(uint8, uint8, uint8, uint8);
-    CIp(const struct sockaddr_in *);
+    CIp() = default;
+    explicit CIp(const struct sockaddr_in *);
     CIp(const char *);
-    CIp(const CIp &);
-    
-    // destructor
-    virtual ~CIp() {};
-    
-    // sockaddr
-    void SetSockAddr(struct sockaddr_in *);
-    struct sockaddr_in *GetSockAddr(void)     { return &m_Addr; }
-    
-    // get
-    uint32 GetAddr(void) const                { return m_Addr.sin_addr.s_addr; }
-    uint16 GetPort(void) const                { return m_Addr.sin_port; }
-    
-    // set
-    void SetPort(uint16 port)                 { m_Addr.sin_port = port; }
-    
-    // operator
-    bool operator ==(const CIp &) const;
+
+    static CIp Parse(const char *);
+    static CIp Resolve(const char *, bool ipv4, bool ipv6, bool ipv4First = false);
+    static std::vector<CIp> ResolveAll(const char *, bool ipv4, bool ipv6, bool ipv4First = false);
+
+    void SetSockAddr(const struct sockaddr *, socklen_t);
+    void SetSockAddr(const struct sockaddr_in *addr)
+    {
+        SetSockAddr(reinterpret_cast<const struct sockaddr *>(addr), sizeof(*addr));
+    }
+    const struct sockaddr *GetSockAddr() const
+    {
+        return reinterpret_cast<const struct sockaddr *>(&m_Addr);
+    }
+    socklen_t GetSockAddrLen() const;
+    int GetFamily() const { return GetSockAddr()->sa_family; }
+    bool IsValid() const { return GetFamily() == AF_INET || GetFamily() == AF_INET6; }
+    bool IsUnspecified() const;
+    bool IsLoopback() const;
+
+    // The IPv4 address and the UDP port use network byte order.
+    uint32_t GetAddr() const;
+    uint16_t GetPort() const;
+    void SetPort(uint16_t);
+    std::string ToString() const;
+    std::string ToEndpointString() const;
     operator const char *() const;
 
-    // comparison helper for loop prevention
-    // For localhost: compares IP + port (to distinguish local services)
-    // For remote: compares only IP (to handle NAT port changes)
+    bool operator==(const CIp &) const;
+    bool operator<(const CIp &) const;
+    bool IsSameAddress(const CIp &) const;
+    // Loopback services are distinguished by port. Remote peers can change ports.
     bool IsSamePeerAs(const CIp &) const;
-    
-protected:
-    // data
-    struct sockaddr_in  m_Addr;
+
+private:
+    int CompareAddress(const CIp &) const;
+    const struct sockaddr_in &V4() const { return reinterpret_cast<const struct sockaddr_in &>(m_Addr); }
+    const struct sockaddr_in6 &V6() const { return reinterpret_cast<const struct sockaddr_in6 &>(m_Addr); }
+    struct sockaddr_storage m_Addr = {};
 };
 
-////////////////////////////////////////////////////////////////////////////////////////
 #endif /* cip_h */

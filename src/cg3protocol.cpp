@@ -58,14 +58,14 @@ bool CG3Protocol::Init(void)
     m_ReflectorCallsign.PatchCallsign(0, (const uint8 *)"XLX", 3);
 
     // create our DV socket
-    ok &= m_Socket.Open(g_Config.GetPort("G3_DV_PORT"));
+    ok &= m_Socket.Open(g_Config.GetPort("G3_DV_PORT"), g_Reflector.GetListenIp());
     if ( !ok )
     {
         std::cout << "Error opening socket on port UDP" << g_Config.GetPort("G3_DV_PORT") << " on ip " << g_Reflector.GetListenIp() << std::endl;
     }
 
     //create helper sockets
-    ok &= m_PresenceSocket.Open(g_Config.GetPort("G3_PRESENCE_PORT"));
+    ok &= m_PresenceSocket.Open(g_Config.GetPort("G3_PRESENCE_PORT"), g_Reflector.GetListenIp());
     if ( !ok )
     {
         std::cout << "Error opening socket on port UDP" << g_Config.GetPort("G3_PRESENCE_PORT") << " on ip " << g_Reflector.GetListenIp() << std::endl;
@@ -84,21 +84,6 @@ bool CG3Protocol::Init(void)
         std::cout << "Error opening raw socket for ICMP" << std::endl;
     }
 
-    if (ok)
-    {
-        // start helper threads
-        try
-        {
-            m_pPresenceThread = new std::thread(PresenceThread, this);
-            m_pConfigThread = new std::thread(ConfigThread, this);
-            m_pIcmpThread = new std::thread(IcmpThread, this);
-        }
-        catch (const std::system_error& e)
-        {
-            ok = false;
-            // ... threads will be cleaned up on the call to ::Close()
-        }
-    }
 #endif
     
     // update time
@@ -106,6 +91,16 @@ bool CG3Protocol::Init(void)
 
     // done
     return ok;
+}
+
+void CG3Protocol::StartThreads(void)
+{
+    CProtocol::StartThreads();
+#ifndef DEBUG_NO_G3_ICMP_SOCKET
+    m_pPresenceThread = new std::thread(PresenceThread, this);
+    m_pConfigThread = new std::thread(ConfigThread, this);
+    m_pIcmpThread = new std::thread(IcmpThread, this);
+#endif
 }
 
 void CG3Protocol::Close(void)
@@ -183,7 +178,7 @@ void CG3Protocol::PresenceTask(void)
     {
 
         CIp Ip(ReqIp);
-        Ip.GetSockAddr()->sin_port = htons(G3_DV_PORT);
+        Ip.SetPort(htons(G3_DV_PORT));
 
         if (Buffer.size() == 32)
         {

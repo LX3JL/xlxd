@@ -131,7 +131,6 @@ protected:
 
     // DCS peer helpers
     void HandleDcsPeerLinks(void);
-    void HandleDcsPeerKeepalives(void);
     void HandleDcsPeerConnectionStates(void);
     bool IsDcsPeerCallsign(const CCallsign &) const;
     void EncodePeerConnectPacket(CBuffer *, const CCallsign &, char, char);
@@ -187,7 +186,7 @@ protected:
         CTimePoint  m_IgnoreStart;      // when ignore period began
         CRejectTracker() : m_nCount(0), m_nStrike(0), m_dIgnoreDuration(0.0) {}
     };
-    std::map<uint32, CRejectTracker>  m_RejectTrackers;
+    std::map<CIp, CRejectTracker>  m_RejectTrackers;
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////

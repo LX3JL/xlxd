@@ -83,6 +83,24 @@ int main(int argc, const char * argv[])
         return 1;
     }
 
+    const CIp ipv4 = CIp::Parse(g_Config.GetListenIp());
+    CIp ipv6 = CIp::Parse(g_Config.GetListenIpv6());
+    if ( ipv4.IsValid() && ipv6.IsUnspecified() )
+    {
+        CUdpSocket probe;
+        if ( !probe.Open(0, ipv6) &&
+             (errno == EAFNOSUPPORT || errno == EPROTONOSUPPORT || errno == EADDRNOTAVAIL) )
+        {
+            std::cout << "IPv6 unavailable, using the IPv4 listener" << std::endl;
+            ipv6 = CIp();
+        }
+    }
+    if ( !ipv4.IsValid() && !ipv6.IsValid() )
+    {
+        std::cout << "Enable LISTEN_IP or LISTEN_IPV6 before starting xlxd" << std::endl;
+        return EXIT_FAILURE;
+    }
+
 #ifdef RUN_AS_DAEMON
 
     //Fork the Parent Process
@@ -132,7 +150,7 @@ int main(int argc, const char * argv[])
 
     // initialize reflector
     g_Reflector.SetCallsign(g_Config.GetCallsign());
-    g_Reflector.SetListenIp(CIp(g_Config.GetListenIp()));
+    g_Reflector.SetListenIps(ipv4, ipv6);
     g_Transcoder.SetServer(g_Config.GetTranscoderHost());
   
     // and let it run
@@ -142,7 +160,12 @@ int main(int argc, const char * argv[])
         exit(EXIT_FAILURE);
     }
     std::cout << "Reflector " << g_Reflector.GetCallsign()
-              << "started and listening on " << g_Reflector.GetListenIp() << std::endl;
+              << " started and listening on ";
+    if ( ipv4.IsValid() )
+        std::cout << ipv4 << (ipv6.IsValid() ? ", " : "");
+    if ( ipv6.IsValid() )
+        std::cout << ipv6;
+    std::cout << std::endl;
 
     // Log DSCP status once at startup
     CUdpSocket::LogDscpStatus();

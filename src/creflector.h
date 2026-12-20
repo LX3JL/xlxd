@@ -61,8 +61,9 @@ public:
     // settings
     void SetCallsign(const CCallsign &callsign)     { m_Callsign = callsign; }
     const CCallsign &GetCallsign(void) const        { return m_Callsign; }
-    void SetListenIp(const CIp &ip)                 { m_Ip = ip; UpdateListenMac(); }
+    void SetListenIps(const CIp &ipv4, const CIp &ipv6);
     const CIp &GetListenIp(void) const              { return m_Ip; }
+    const CIp &GetListenIpv6(void) const             { return m_Ipv6; }
     const uint8 *GetListenMac(void) const           { return (const uint8 *)m_Mac; }
     
     // operation
@@ -152,6 +153,7 @@ protected:
     // identity
     CCallsign       m_Callsign;
     CIp             m_Ip;
+    CIp             m_Ipv6;
     uint8           m_Mac[6];
     
     // objects

@@ -355,6 +355,46 @@ AMBEd's `LISTEN_IP` to `127.0.0.1` too. Anything left out uses the default from 
 the file every 3 minutes, and most changes apply without a restart; the file
 says which ones need one.
 
+#### IPv4 and IPv6
+
+XLXd listens on both address families by default. Review the firewall for
+both families before upgrading, especially if the host has a public IPv6
+address. The default settings in `xlxd.ini` are
+
+```ini
+[Reflector]
+LISTEN_IP=0.0.0.0
+LISTEN_IPV6=::
+
+[Network]
+ADDRESS_FAMILY=ipv6-first
+```
+
+Change the listener addresses independently and restart XLXd. If an
+existing configuration binds a specific IPv4 address and omits
+`LISTEN_IPV6`, XLXd keeps that IPv4-only binding. Set `LISTEN_IPV6`
+explicitly to add an IPv6 listener in that case.
+
+| Desired behavior | Setting |
+| --- | --- |
+| Prefer IPv4 when a peer name has both A and AAAA records | `ADDRESS_FAMILY=ipv4-first` |
+| Use only IPv4 for outgoing peer connections and directory downloads | `ADDRESS_FAMILY=ipv4-only` |
+| Also turn off incoming IPv6 | `LISTEN_IPV6=off` |
+| Listen for reflector traffic only on IPv6 | `LISTEN_IP=off` and `LISTEN_IPV6=::` |
+
+Use an IPv6 literal in `xlxd.interlink` as you would an IPv4 address.
+Enclose the address in brackets when specifying a port. For example,
+
+```text
+XLX270 2001:db8::270 ACD
+YSF12345 [2001:db8::42]:42000 B
+```
+
+Icom G3 terminal mode requires IPv4 and is skipped when the IPv4 listener
+is off. The AMBEd connection still uses IPv4, so keep IPv4 loopback
+available for a local transcoder. The optional JSON monitor has its own
+single `[JSON]` bind address. Use `BIND_IP=::1` for IPv6 loopback.
+
 #### Setup the service
 ```bash
 cp ~/xlxd/scripts/xlxd.service /etc/systemd/system/

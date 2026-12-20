@@ -155,6 +155,7 @@ void CDextraProtocol::RxTask(void)
                         std::cout << "DExtra connect ack from peer " << dextraPeer->GetCallsign()
                                   << " - connected (local " << dextraPeer->GetLocalModule()
                                   << " -> remote " << dextraPeer->GetRemoteModule() << ")" << std::endl;
+                        ResetPeerEndpoint(dextraPeer->GetCallsign());
                         dextraPeer->SetConnectionState(DEXTRA_PEER_STATE_CONNECTED);
                         dextraPeer->Alive();
 
@@ -280,7 +281,7 @@ void CDextraProtocol::RxTask(void)
             index = -1;
             while ( (client = clients->FindNextClient(PROTOCOL_DEXTRA, &index)) != NULL )
             {
-                if ( client->IsPeer() && (client->GetIp().GetAddr() == Ip.GetAddr()) )
+                if ( client->IsPeer() && (client->GetIp().IsSameAddress(Ip)) )
                 {
                     client->Alive();
                 }
@@ -292,7 +293,8 @@ void CDextraProtocol::RxTask(void)
             // Check for malformed 11-byte connect packets that failed validation
             if ( Buffer.size() == 11 && Buffer.data()[9] != ' ' )
             {
-                uint32 addr = Ip.GetAddr();
+                CIp addr = Ip;
+                addr.SetPort(0);
                 if ( m_RejectTrackers.find(addr) == m_RejectTrackers.end() &&
                      m_RejectTrackers.size() >= MAX_REJECT_TRACKERS )
                 {
@@ -1158,7 +1160,7 @@ void CDextraProtocol::HandleDextraPeerLinks(void)
             CClient *client = NULL;
             while ( (client = clients->FindNextClient(PROTOCOL_DEXTRA, &clientIndex)) != NULL )
             {
-                if ( client->IsPeer() && (client->GetIp().GetAddr() == peer->GetIp().GetAddr()) )
+                if ( client->IsPeer() && (client->GetIp().IsSameAddress(peer->GetIp())) )
                 {
                     g_Reflector.ReleaseStreamOwner(client);
                     clients->RemoveClient(client);
@@ -1186,21 +1188,17 @@ void CDextraProtocol::HandleDextraPeerLinks(void)
             continue;
         }
 
-        // Resolve IP if needed
-        if ( item.GetIp().GetAddr() == 0 )
-        {
-            item.ResolveIp();
-            if ( item.GetIp().GetAddr() == 0 )
-            {
-                std::cout << "DExtra: cannot resolve hostname for peer " << item.GetCallsign() << std::endl;
-                continue;
-            }
-        }
-
-        // Check if we already have this peer
         CPeer *existingPeer = peers->FindPeer(item.GetCallsign(), PROTOCOL_DEXTRA);
+        CDextraPeer *dextraPeer = dynamic_cast<CDextraPeer *>(existingPeer);
+        if ( dextraPeer != NULL && (dextraPeer->IsConnected() || dextraPeer->IsConnecting()) )
+            continue;
 
-        if ( existingPeer == NULL )
+        const CIp endpoint = NextPeerEndpoint(item, DEXTRA_PORT);
+        if ( !endpoint.IsValid() )
+            continue;
+
+        const bool created = existingPeer == NULL;
+        if ( created )
         {
             // Create new peer and initiate connection
             char modules[3];
@@ -1208,46 +1206,26 @@ void CDextraProtocol::HandleDextraPeerLinks(void)
             modules[1] = item.GetRemoteModule();
             modules[2] = '\0';
 
-            CDextraPeer *newPeer = new CDextraPeer(item.GetCallsign(), item.GetIp(), modules, CVersion());
-            uint16 port = item.GetPort();
-            if ( port == 0 )
-            {
-                port = DEXTRA_PORT;
-            }
-            newPeer->SetPort(port);
-            newPeer->SetConnectionState(DEXTRA_PEER_STATE_CONNECTING);
-            newPeer->ResetConnectTimer();
-
-            // Add peer to the reflector
-            peers->AddPeer(newPeer);
-
-            std::cout << "DExtra connecting to peer " << item.GetCallsign()
-                      << " at " << item.GetIp() << ":" << port
-                      << " (local " << item.GetLocalModule() << " -> remote " << item.GetRemoteModule() << ")"
-                      << std::endl;
-
-            // Send connect packet
-            CBuffer buffer;
-            EncodeConnectPacket(&buffer, g_Reflector.GetCallsign(), item.GetLocalModule(), item.GetRemoteModule());
-            m_Socket.Send(buffer, item.GetIp(), port);
+            dextraPeer = new CDextraPeer(item.GetCallsign(), endpoint, modules, CVersion());
         }
-        else
-        {
-            // Peer exists but disconnected - try to reconnect
-            CDextraPeer *dextraPeer = dynamic_cast<CDextraPeer *>(existingPeer);
-            if ( dextraPeer != NULL && !dextraPeer->IsConnected() && !dextraPeer->IsConnecting() )
-            {
-                dextraPeer->SetConnectionState(DEXTRA_PEER_STATE_CONNECTING);
-                dextraPeer->ResetConnectTimer();
+        if ( dextraPeer == NULL )
+            continue;
 
-                std::cout << "DExtra reconnecting to peer " << item.GetCallsign() << std::endl;
+        dextraPeer->SetIp(endpoint);
+        dextraPeer->SetPort(ntohs(endpoint.GetPort()));
+        dextraPeer->SetConnectionState(DEXTRA_PEER_STATE_CONNECTING);
+        dextraPeer->ResetConnectTimer();
 
-                // Send connect packet
-                CBuffer buffer;
-                EncodeConnectPacket(&buffer, g_Reflector.GetCallsign(), dextraPeer->GetLocalModule(), dextraPeer->GetRemoteModule());
-                m_Socket.Send(buffer, dextraPeer->GetIp(), dextraPeer->GetPort());
-            }
-        }
+        std::cout << "DExtra connecting to peer " << item.GetCallsign()
+                  << " at " << endpoint.ToEndpointString()
+                  << " (local " << dextraPeer->GetLocalModule() << " -> remote " << dextraPeer->GetRemoteModule() << ")"
+                  << std::endl;
+
+        CBuffer buffer;
+        EncodeConnectPacket(&buffer, g_Reflector.GetCallsign(), dextraPeer->GetLocalModule(), dextraPeer->GetRemoteModule());
+        m_Socket.Send(buffer, endpoint);
+        if ( created )
+            peers->AddPeer(dextraPeer);
     }
 
     g_Reflector.ReleasePeers();
@@ -1292,7 +1270,7 @@ void CDextraProtocol::HandleDextraPeerKeepalives(void)
             CClient *client = NULL;
             while ( (client = clients->FindNextClient(PROTOCOL_DEXTRA, &clientIndex)) != NULL )
             {
-                if ( client->IsPeer() && (client->GetIp().GetAddr() == dextraPeer->GetIp().GetAddr()) )
+                if ( client->IsPeer() && (client->GetIp().IsSameAddress(dextraPeer->GetIp())) )
                 {
                     g_Reflector.ReleaseStreamOwner(client);
                     clients->RemoveClient(client);

@@ -197,7 +197,7 @@ protected:
         CTimePoint  m_IgnoreStart;
         CRejectTracker() : m_nCount(0), m_nStrike(0), m_dIgnoreDuration(0.0) {}
     };
-    std::map<uint32, CRejectTracker>  m_RejectTrackers;
+    std::map<CIp, CRejectTracker>  m_RejectTrackers;
 };
 
 ////////////////////////////////////////////////////////////////////////////////////////

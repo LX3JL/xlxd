@@ -7,6 +7,8 @@ EXECUTABLE=xlxd
 
 all: $(SOURCES) $(EXECUTABLE)
 
+$(OBJECTS): cip.h cudpsocket.h cprotocol.h creflector.h cconfig.h
+
 $(EXECUTABLE): $(OBJECTS)
 	$(CC) $(LDFLAGS) $(OBJECTS) -o $@
 

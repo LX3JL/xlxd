@@ -55,6 +55,7 @@ public:
     // get
     const CCallsign &GetCallsign(void) const            { return m_Callsign; }
     const CIp &GetIp(void) const                        { return m_Ip; }
+    void SetIp(const CIp &ip)                           { m_Ip = ip; }
     char *GetModulesModules(void)                       { return m_ReflectorModules; }
     
     // set

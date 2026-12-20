@@ -25,6 +25,7 @@
 #ifndef ccallsignlistitem_h
 #define ccallsignlistitem_h
 
+#include <vector>
 #include "main.h"
 #include "ccallsign.h"
 #include "cip.h"
@@ -57,7 +58,8 @@ public:
     
     // get
     const CCallsign &GetCallsign(void) const        { return m_Callsign; }
-    const CIp &GetIp(void) const                    { return m_Ip; }
+    const std::vector<CIp> &GetAddresses(void) const { return m_Addresses; }
+    bool HasAddress(const CIp &) const;
     const char *GetModules(void)                    { return m_Modules; }
     uint16 GetPort(void) const                      { return m_uiPort; }
 
@@ -69,13 +71,13 @@ public:
     void SetPort(uint16 port)                       { m_uiPort = port; }
 
     // update
-    void ResolveIp(void)                            { m_Ip = CIp(m_szUrl); }
+    void ResolveAddresses(void);
 
 protected:
     // data
     CCallsign   m_Callsign;
     char        m_szUrl[URL_MAXLEN+1];
-    CIp         m_Ip;
+    std::vector<CIp> m_Addresses;
     char        m_Modules[NB_MODULES_MAX+1];
     uint16      m_uiPort;   // custom port (0 = use protocol default)
 };

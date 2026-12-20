@@ -191,7 +191,7 @@ CPeer *CPeers::FindPeer(const CIp &Ip, int Protocol)
     // instead.
     for ( int i = 0; (i < m_Peers.size()) && (peer == NULL); i++ )
     {
-        if ( (m_Peers[i]->GetIp().GetAddr() == Ip.GetAddr())  && (m_Peers[i]->GetProtocol() == Protocol))
+        if ( (m_Peers[i]->GetIp().IsSameAddress(Ip))  && (m_Peers[i]->GetProtocol() == Protocol))
         {
             peer = m_Peers[i];
         }
@@ -231,7 +231,7 @@ CPeer *CPeers::FindPeer(const CCallsign &Callsign, const CIp &Ip, int Protocol)
     for ( int i = 0; (i < m_Peers.size()) && (peer == NULL); i++ )
     {
         if ( m_Peers[i]->GetCallsign().HasSameCallsign(Callsign) &&
-            (m_Peers[i]->GetIp().GetAddr() == Ip.GetAddr())  &&
+            (m_Peers[i]->GetIp().IsSameAddress(Ip))  &&
             (m_Peers[i]->GetProtocol() == Protocol) )
         {
             peer = m_Peers[i];

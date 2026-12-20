@@ -55,6 +55,7 @@
 // are the defaults used when the file leaves them out.
 #define CONFIG_RELOAD_PERIOD            180                                 // in seconds, how often xlxd.ini is checked
 #define LISTEN_IP                       "0.0.0.0"                           // [ini] IP to listen on
+#define LISTEN_IPV6                     "::"                                // [ini] IPv6 address to listen on
 #define TRANSCODER_HOST                 "127.0.0.1"                         // [ini] IP or hostname of AMBEd
 
 // QoS - set DSCP/TOS on outgoing packets for network prioritization.

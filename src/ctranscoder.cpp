@@ -89,11 +89,14 @@ bool CTranscoder::Init(void)
     // our end, see LocalIpFor()
     CIp ambed;
     m_LocalIp = GetIp(&ambed) ? LocalIpFor(ambed) : g_Reflector.GetListenIp();
-    if ( !(m_LocalIp == g_Reflector.GetListenIp()) )
+    if ( !m_LocalIp.IsValid() )
     {
-        std::cout << "Transcoder: AMBEd is on this machine, talking to it from " << m_LocalIp << std::endl;
+        std::cout << "Transcoder: no IPv4 source address available" << std::endl;
+        return false;
     }
-    
+    if ( !(m_LocalIp == g_Reflector.GetListenIp()) )
+        std::cout << "Transcoder: talking to AMBEd from " << m_LocalIp << std::endl;
+
     // create our socket
     ok = m_Socket.Open(m_uiPort, m_LocalIp);
     if ( ok )
@@ -450,11 +453,27 @@ static bool Resolve(const std::string &server, CIp *ip)
 // address. Linux routes all of 127.0.0.0/8 to this machine.
 CIp CTranscoder::LocalIpFor(const CIp &ambed)
 {
-    if ( (ntohl(ambed.GetAddr()) >> 24) != 127 )
-    {
-        return g_Reflector.GetListenIp();
-    }
-    return CIp((ambed == CIp("127.0.0.2")) ? "127.0.0.1" : "127.0.0.2");
+    if ( ambed.IsLoopback() )
+        return CIp((ambed == CIp("127.0.0.2")) ? "127.0.0.1" : "127.0.0.2");
+
+    const auto &listen = g_Reflector.GetListenIp();
+    if ( listen.IsValid() )
+        return listen;
+
+    // IPv6-only RF listeners still support AMBEd over IPv4. Ask the kernel
+    // which source it would use to reach AMBEd and bind only to that address.
+    const int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    if ( fd < 0 )
+        return CIp();
+    CIp remote(ambed);
+    remote.SetPort(htons(g_Config.GetPort("TRANSCODER_PORT")));
+    struct sockaddr_in local = {};
+    socklen_t len = sizeof(local);
+    const bool ok = connect(fd, remote.GetSockAddr(), remote.GetSockAddrLen()) == 0 &&
+                    getsockname(fd, reinterpret_cast<struct sockaddr *>(&local), &len) == 0;
+    close(fd);
+    local.sin_port = 0;
+    return ok ? CIp(&local) : CIp();
 }
 
 void CTranscoder::SetServer(const std::string &server)
@@ -517,7 +536,6 @@ void CTranscoder::SetServer(const std::string &server)
     }
     else
     {
-        // one address per statement, CIp's text is a shared buffer
         std::cout << "Transcoder: changed to " << server << " (" << ip << ")";
         std::cout << ", was " << oldServer;
         if ( hadIp )

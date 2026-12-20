@@ -369,20 +369,24 @@ void CNxdnProtocol::RxTask(void)
 
                 if ( foundInGk )
                 {
-                    // Create the NXDN peer object with its client attached
-                    // (AddPeer registers the client; RemovePeer cleans it up)
-                    CVersion version(1, 0, 0);
-                    char modules[2] = { peerModule, '\0' };
-
-                    CNxdnPeer *newPeer = new CNxdnPeer(peerCallsign, Ip, modules, version);
-                    newPeer->Alive();
-                    newPeer->SetNxdnId(nxdnId);
-
-                    std::cout << "NXDN peer " << peerCallsign << " connected on module " << peerModule << std::endl;
-
-                    // AddPeer registers peer and its clients in the reflector
                     CPeers *peers = g_Reflector.GetPeers();
-                    peers->AddPeer(newPeer);
+                    // Late replies from another DNS candidate can arrive after a peer connects.
+                    if ( peers->FindPeer(peerCallsign, PROTOCOL_NXDN) == NULL )
+                    {
+                        // Create the NXDN peer object with its client attached
+                        // (AddPeer registers the client; RemovePeer cleans it up)
+                        CVersion version(1, 0, 0);
+                        char modules[2] = { peerModule, '\0' };
+
+                        CNxdnPeer *newPeer = new CNxdnPeer(peerCallsign, Ip, modules, version);
+                        newPeer->Alive();
+                        newPeer->SetNxdnId(nxdnId);
+
+                        std::cout << "NXDN peer " << peerCallsign << " connected on module " << peerModule << std::endl;
+
+                        ResetPeerEndpoint(newPeer->GetCallsign());
+                        peers->AddPeer(newPeer);
+                    }
                     g_Reflector.ReleasePeers();
                 }
             }
@@ -882,7 +886,7 @@ void CNxdnProtocol::HandlePeerLinks(void)
     // before acquiring Peers lock — prevents GK+Peers lock-order inversion
     struct NxdnPeerInfo {
         CCallsign callsign;
-        CIp       ip;
+        CCallsignListItem config;
         uint16    port;
         uint16_t  tg;
         char      modules[2];
@@ -897,8 +901,7 @@ void CNxdnProtocol::HandlePeerLinks(void)
             {
                 NxdnPeerInfo info;
                 info.callsign = item->GetCallsign();
-                item->ResolveIp();
-                info.ip = item->GetIp();
+                info.config = *item;
                 info.port = item->GetPort();
                 // extract TG from callsign (e.g., "NX12345" -> 12345)
                 char csStr[CALLSIGN_LEN + 1];
@@ -947,17 +950,16 @@ void CNxdnProtocol::HandlePeerLinks(void)
     {
         if ( peers->FindPeer(gkPeers[i].callsign, PROTOCOL_NXDN) == NULL )
         {
-            if ( gkPeers[i].port == 0 )
-            {
+            const CIp endpoint = NextPeerEndpoint(gkPeers[i].config, gkPeers[i].port);
+            if ( !endpoint.IsValid() )
                 continue;
-            }
 
             // send poll packet to initiate connection
             std::cout << "NXDN connecting to peer " << gkPeers[i].callsign
-                      << " @ " << gkPeers[i].ip << ":" << gkPeers[i].port
+                      << " @ " << endpoint.ToEndpointString()
                       << " on module " << gkPeers[i].modules << std::endl;
             EncodePollPacket(&buffer, g_Reflector.GetCallsign(), gkPeers[i].tg);
-            m_Socket.Send(buffer, gkPeers[i].ip, gkPeers[i].port);
+            m_Socket.Send(buffer, endpoint);
         }
     }
 
@@ -978,7 +980,6 @@ void CNxdnProtocol::HandlePeerKeepalives(void)
             CCallsignListItem *item = &((list->data())[i]);
             if ( IsNxdnPeerCallsign(item->GetCallsign()) && item->GetPort() != 0 )
             {
-                item->ResolveIp();
                 peerPortByName.push_back(std::make_pair(item->GetCallsign(), item->GetPort()));
             }
         }
@@ -1147,7 +1148,7 @@ CCallsignListItem *CNxdnProtocol::FindNxdnPeerByIp(CPeerCallsignList *list, cons
         // Check if this is an NXDN peer (callsign starts with "NX" + digit)
         if ( IsNxdnPeerCallsign(item->GetCallsign()) )
         {
-            if ( item->GetIp().GetAddr() == ip.GetAddr() )
+            if ( item->HasAddress(ip) )
             {
                 uint16 itemPort = item->GetPort();
                 if ( itemPort == 0 || ::htons(itemPort) == ip.GetPort() )
@@ -1184,16 +1185,7 @@ uint16_t CNxdnProtocol::CallsignToNxdnId(const CCallsign &callsign) const
 uint32 CNxdnProtocol::IpToStreamId(const CIp &ip) const
 {
     // XOR port into both halves to distinguish localhost peers on different ports
-    return ip.GetAddr() ^ (uint32)(MAKEDWORD(ip.GetPort(), ip.GetPort()));
-}
-
-// Build the map key. (addr<<16)|port keeps the same source endpoint
-// keyed identically for header / voice / trailer frames within one
-// transmission, and distinguishes localhost peers using different
-// ephemeral ports.
-static inline uint64_t NxdnSourceKey(const CIp &ip)
-{
-    return ((uint64_t)ip.GetAddr() << 16) | (uint64_t)(ip.GetPort() & 0xFFFFu);
+    return EndpointStreamId(ip);
 }
 
 // Allocate a fresh reflector-side stream-id for a NEW header arrival.
@@ -1206,8 +1198,6 @@ uint32 CNxdnProtocol::AllocateNewStreamIdForSource(const CIp &ip)
 {
     std::lock_guard<std::mutex> lock(m_SourceStatesMutex);
 
-    const uint64_t key = NxdnSourceKey(ip);
-
     for (int attempts = 0; attempts < 65535; attempts++)
     {
         uint32 candidate = (uint32)AllocateGlobalStreamIdNonce();
@@ -1215,7 +1205,7 @@ uint32 CNxdnProtocol::AllocateNewStreamIdForSource(const CIp &ip)
         bool collision = false;
         for (const auto &entry : m_SourceStates)
         {
-            if (entry.first != key && entry.second == candidate)
+            if (!(entry.first == ip) && entry.second == candidate)
             {
                 collision = true;
                 break;
@@ -1223,14 +1213,14 @@ uint32 CNxdnProtocol::AllocateNewStreamIdForSource(const CIp &ip)
         }
         if (!collision)
         {
-            m_SourceStates[key] = candidate;
+            m_SourceStates[ip] = candidate;
             return candidate;
         }
     }
 
     // Pathological fallback (would need 65535 simultaneous active sources).
     uint32 fallback = IpToStreamId(ip);
-    m_SourceStates[key] = fallback;
+    m_SourceStates[ip] = fallback;
     return fallback;
 }
 
@@ -1241,7 +1231,7 @@ uint32 CNxdnProtocol::AllocateNewStreamIdForSource(const CIp &ip)
 uint32 CNxdnProtocol::LookupStreamIdForSource(const CIp &ip) const
 {
     std::lock_guard<std::mutex> lock(m_SourceStatesMutex);
-    auto it = m_SourceStates.find(NxdnSourceKey(ip));
+    auto it = m_SourceStates.find(ip);
     if (it != m_SourceStates.end())
     {
         return it->second;
@@ -1254,5 +1244,5 @@ uint32 CNxdnProtocol::LookupStreamIdForSource(const CIp &ip) const
 void CNxdnProtocol::ReleaseStreamIdForSource(const CIp &ip)
 {
     std::lock_guard<std::mutex> lock(m_SourceStatesMutex);
-    m_SourceStates.erase(NxdnSourceKey(ip));
+    m_SourceStates.erase(ip);
 }

@@ -273,7 +273,7 @@ void CDcsProtocol::RxTask(void)
             index = -1;
             while ( (client = clients->FindNextClient(PROTOCOL_DCS, &index)) != NULL )
             {
-                if ( client->IsPeer() && (client->GetIp().GetAddr() == Ip.GetAddr()) )
+                if ( client->IsPeer() && (client->GetIp().IsSameAddress(Ip)) )
                 {
                     client->Alive();
                 }
@@ -299,12 +299,13 @@ void CDcsProtocol::RxTask(void)
                 {
                     continue;
                 }
-                if ( dcsPeer->IsConnecting() && (dcsPeer->GetIp().GetAddr() == Ip.GetAddr()) )
+                if ( dcsPeer->IsConnecting() && (dcsPeer->GetIp().IsSameAddress(Ip)) )
                 {
                     // Check if this is a valid ACK for our connect request
                     if ( IsValidPeerConnectAckPacket(Buffer) )
                     {
                         std::cout << "DCS peer " << dcsPeer->GetCallsign() << " connected" << std::endl;
+                        ResetPeerEndpoint(dcsPeer->GetCallsign());
                         dcsPeer->SetConnectionState(DCS_PEER_STATE_CONNECTED);
                         dcsPeer->Alive();
 
@@ -322,7 +323,7 @@ void CDcsProtocol::RxTask(void)
                     }
                 }
                 // Also check for keepalive responses from connected peers
-                else if ( dcsPeer->IsConnected() && (dcsPeer->GetIp().GetAddr() == Ip.GetAddr()) )
+                else if ( dcsPeer->IsConnected() && (dcsPeer->GetIp().IsSameAddress(Ip)) )
                 {
                     // Keepalive response from peer - keep it alive
                     dcsPeer->Alive();
@@ -337,7 +338,8 @@ void CDcsProtocol::RxTask(void)
                 // invalid 519-byte connect attempt — progressive ignore
                 if ( Buffer.size() == 519 )
                 {
-                    uint32 addr = Ip.GetAddr();
+                    CIp addr = Ip;
+                    addr.SetPort(0);
                     // cap map size to prevent memory exhaustion from spoofed IPs
                     if ( m_RejectTrackers.find(addr) == m_RejectTrackers.end() &&
                          m_RejectTrackers.size() >= MAX_REJECT_TRACKERS )
@@ -491,7 +493,6 @@ void CDcsProtocol::TxTask(void)
     // handle DCS peer keepalives
     if ( m_LastDcsPeerKeepaliveTime.DurationSinceNow() > DCS_PEER_KEEPALIVE_PERIOD )
     {
-        HandleDcsPeerKeepalives();
         HandleDcsPeerConnectionStates();
         m_LastDcsPeerKeepaliveTime.Now();
     }
@@ -1200,7 +1201,7 @@ void CDcsProtocol::HandleDcsPeerLinks(void)
             CClient *client = NULL;
             while ( (client = clients->FindNextClient(PROTOCOL_DCS, &clientIndex)) != NULL )
             {
-                if ( client->IsPeer() && (client->GetIp().GetAddr() == peer->GetIp().GetAddr()) )
+                if ( client->IsPeer() && (client->GetIp().IsSameAddress(peer->GetIp())) )
                 {
                     // Send disconnect packet
                     CBuffer disconnect;
@@ -1247,70 +1248,33 @@ void CDcsProtocol::HandleDcsPeerLinks(void)
             }
         }
 
-        if ( existingPeer == NULL )
-        {
-            // Create new peer
-            CIp peerIp = item.GetIp();
-            if ( peerIp.GetAddr() == 0 )
-            {
-                // IP not resolved yet, skip
-                continue;
-            }
-
-            // Get modules and port from list item
-            char modules[3];
-            ::strncpy(modules, item.GetModules(), 2);
-            modules[2] = '\0';
-
-            CVersion version(1, 0, 0);
-            CDcsPeer *newPeer = new CDcsPeer(item.GetCallsign(), peerIp, modules, version);
-            newPeer->SetPort(item.GetPort() != 0 ? item.GetPort() : DCS_PORT);
-
-            // Add to peers list
-            peers->AddPeer(newPeer);
-
-            std::cout << "DCS peer " << item.GetCallsign() << " created, connecting to module "
-                      << newPeer->GetRemoteModule() << " on " << peerIp << ":" << newPeer->GetPort() << std::endl;
-        }
-    }
-
-    g_Reflector.ReleasePeers();
-}
-
-void CDcsProtocol::HandleDcsPeerKeepalives(void)
-{
-    // Send keepalives to all connected DCS peers
-    CPeers *peers = g_Reflector.GetPeers();
-    int peerIndex = -1;
-    CPeer *peer = NULL;
-    while ( (peer = peers->FindNextPeer(PROTOCOL_DCS, &peerIndex)) != NULL )
-    {
-        CDcsPeer *dcsPeer = dynamic_cast<CDcsPeer *>(peer);
-        if ( dcsPeer == NULL )
-        {
+        if ( existingPeer != NULL && (existingPeer->IsConnected() || existingPeer->IsConnecting()) )
             continue;
-        }
 
-        // Connected peers are kept alive via the normal client keepalive path
-        // in HandleKeepalives(). Only act on disconnected peers here.
-        if ( dcsPeer->GetConnectionState() == DCS_PEER_STATE_DISCONNECTED )
+        const CIp endpoint = NextPeerEndpoint(item, DCS_PORT);
+        if ( !endpoint.IsValid() )
+            continue;
+
+        const bool created = existingPeer == NULL;
+        if ( created )
         {
-            // Not connected - send connect packet
-            CBuffer connect;
-            EncodePeerConnectPacket(&connect, GetReflectorCallsign(), dcsPeer->GetLocalModule(), dcsPeer->GetRemoteModule());
-
-            CIp peerIp = dcsPeer->GetIp();
-            peerIp.SetPort(htons(dcsPeer->GetPort()));
-            m_Socket.Send(connect, peerIp);
-
-            // Set state to connecting
-            dcsPeer->SetConnectionState(DCS_PEER_STATE_CONNECTING);
-            dcsPeer->ResetConnectTimer();
-
-            std::cout << "DCS peer " << dcsPeer->GetCallsign() << " connecting to " << peerIp
-                      << ":" << ntohs(peerIp.GetPort())
-                      << " (local " << dcsPeer->GetLocalModule() << " -> remote " << dcsPeer->GetRemoteModule() << ")" << std::endl;
+            char modules[3] = {item.GetLocalModule(), item.GetRemoteModule(), '\0'};
+            existingPeer = new CDcsPeer(item.GetCallsign(), endpoint, modules, CVersion(1, 0, 0));
         }
+        existingPeer->SetIp(endpoint);
+        existingPeer->SetPort(ntohs(endpoint.GetPort()));
+        existingPeer->SetConnectionState(DCS_PEER_STATE_CONNECTING);
+        existingPeer->ResetConnectTimer();
+
+        CBuffer connect;
+        EncodePeerConnectPacket(&connect, GetReflectorCallsign(), existingPeer->GetLocalModule(), existingPeer->GetRemoteModule());
+        m_Socket.Send(connect, endpoint);
+
+        std::cout << "DCS peer " << existingPeer->GetCallsign() << " connecting to "
+                  << endpoint.ToEndpointString() << " (local " << existingPeer->GetLocalModule()
+                  << " -> remote " << existingPeer->GetRemoteModule() << ")" << std::endl;
+        if ( created )
+            peers->AddPeer(existingPeer);
     }
     g_Reflector.ReleasePeers();
 }
@@ -1353,7 +1317,7 @@ void CDcsProtocol::HandleDcsPeerConnectionStates(void)
                 CClient *client = NULL;
                 while ( (client = clients->FindNextClient(PROTOCOL_DCS, &clientIndex)) != NULL )
                 {
-                    if ( client->IsPeer() && (client->GetIp().GetAddr() == dcsPeer->GetIp().GetAddr()) )
+                    if ( client->IsPeer() && (client->GetIp().IsSameAddress(dcsPeer->GetIp())) )
                     {
                         g_Reflector.ReleaseStreamOwner(client);
                         clients->RemoveClient(client);

@@ -231,10 +231,13 @@ bool CGateKeeper::MayTransmit(const CCallsign &callsign, const CIp &ip, int prot
 
 void CGateKeeper::Thread(CGateKeeper *This)
 {
+    CTimePoint peerAddressRefresh;
     while ( !This->m_bStopThread )
     {
-        // Wait 30 seconds
+        // Check for list edits and periodically refresh dynamic DNS entries.
         CTimePoint::TaskSleepFor(30000);
+        if ( This->m_bStopThread )
+            break;
 
         // have lists files changed ?
         if ( This->m_NodeWhiteList.NeedReload() )
@@ -248,6 +251,12 @@ void CGateKeeper::Thread(CGateKeeper *This)
         if ( This->m_PeerList.NeedReload() )
         {
             This->m_PeerList.ReloadFromFile();
+            peerAddressRefresh.Now();
+        }
+        else if ( peerAddressRefresh.DurationSinceNow() >= 60 )
+        {
+            This->m_PeerList.RefreshAddresses();
+            peerAddressRefresh.Now();
         }
 
         // purge stale loop detection entries
@@ -336,46 +345,20 @@ bool CGateKeeper::IsValidatorCallsign(const CCallsign &callsign) const
 
 bool CGateKeeper::IsPeerListedOk(const CCallsign &callsign, const CIp &ip, char module) const
 {
-    bool ok = true;
-    
-    // first check IP
-    
-    // next, check callsign
-    if ( ok )
-    {
-        // look for an exact match in the list
-        const_cast<CPeerCallsignList &>(m_PeerList).Lock();
-        if ( !m_PeerList.empty() )
-        {
-            ok = m_PeerList.IsCallsignListed(callsign, module);
-        }
-        const_cast<CPeerCallsignList &>(m_PeerList).Unlock();
-    }
-    
-    // done
-    return ok;
+    auto &list = const_cast<CPeerCallsignList &>(m_PeerList);
+    list.Lock();
+    const bool allowed = !list.RejectAllPeers() && (list.empty() || list.IsCallsignListed(callsign, module));
+    list.Unlock();
+    return allowed;
 }
 
 bool CGateKeeper::IsPeerListedOk(const CCallsign &callsign, const CIp &ip, char *modules) const
 {
-    bool ok = true;
-
-    // first check IP
-
-    // next, check callsign
-    if ( ok )
-    {
-        // look for an exact match in the list
-        const_cast<CPeerCallsignList &>(m_PeerList).Lock();
-        if ( !m_PeerList.empty() )
-        {
-            ok = m_PeerList.IsCallsignListed(callsign, modules);
-        }
-        const_cast<CPeerCallsignList &>(m_PeerList).Unlock();
-    }
-
-    // done
-    return ok;
+    auto &list = const_cast<CPeerCallsignList &>(m_PeerList);
+    list.Lock();
+    const bool allowed = !list.RejectAllPeers() && (list.empty() || list.IsCallsignListed(callsign, modules));
+    list.Unlock();
+    return allowed;
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////

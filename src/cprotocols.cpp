@@ -36,6 +36,7 @@
 #include "cnxdnprotocol.h"
 #include "cp25protocol.h"
 #include "cprotocols.h"
+#include "creflector.h"
 
 
 ////////////////////////////////////////////////////////////////////////////////////////
@@ -110,8 +111,16 @@ bool CProtocols::Init(void)
 
         // create and initialize G3
         delete m_Protocols[7];
-        m_Protocols[7] = new CG3Protocol;
-        ok &= m_Protocols[7]->Init();
+        m_Protocols[7] = nullptr;
+        if ( g_Reflector.GetListenIp().IsValid() )
+        {
+            m_Protocols[7] = new CG3Protocol;
+            ok &= m_Protocols[7]->Init();
+        }
+        else
+        {
+            std::cout << "G3 disabled because it requires an IPv4 listener" << std::endl;
+        }
 
         // create and initialize IMRS
         delete m_Protocols[8];
@@ -132,6 +141,23 @@ bool CProtocols::Init(void)
         delete m_Protocols[11];
         m_Protocols[11] = new CP25Protocol;
         ok &= m_Protocols[11]->Init();
+
+        if ( ok )
+        {
+            try
+            {
+                for ( auto *protocol : m_Protocols )
+                {
+                    if ( protocol != nullptr )
+                        protocol->StartThreads();
+                }
+            }
+            catch ( const std::system_error &error )
+            {
+                std::cerr << "Cannot start protocol threads (" << error.what() << ")" << std::endl;
+                ok = false;
+            }
+        }
     }
     m_Mutex.unlock();
    
@@ -145,7 +171,8 @@ void CProtocols::Close(void)
     {
         for ( int i = 0; i < m_Protocols.size(); i++ )
         {
-            m_Protocols[i]->Close();
+            if ( m_Protocols[i] != nullptr )
+                m_Protocols[i]->Close();
         }
     }
     m_Mutex.unlock();

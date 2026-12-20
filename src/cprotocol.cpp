@@ -29,7 +29,52 @@
 #include <random>
 #include "cprotocol.h"
 #include "cclients.h"
+#include "cconfig.h"
+#include "ccallsignlistitem.h"
+#include <algorithm>
 #include "creflector.h"
+
+CIp CProtocol::NextPeerEndpoint(const CCallsignListItem &item, uint16 defaultPort)
+{
+    const auto preference = g_Config.GetPeerAddressFamily();
+    std::vector<CIp> endpoints;
+    for ( auto address : item.GetAddresses() )
+    {
+        if ( m_Socket.SupportsFamily(address.GetFamily()) &&
+             (preference != "ipv4-only" || address.GetFamily() == AF_INET) )
+        {
+            address.SetPort(htons(item.GetPort() != 0 ? item.GetPort() : defaultPort));
+            endpoints.push_back(address);
+        }
+    }
+    if ( endpoints.empty() )
+        return CIp();
+
+    if ( preference == "ipv4-first" )
+    {
+        std::stable_partition(endpoints.begin(), endpoints.end(),
+                              [](const CIp &address) { return address.GetFamily() == AF_INET; });
+    }
+
+    std::lock_guard<std::mutex> lock(m_PeerEndpointMutex);
+    if ( preference != m_PeerAddressFamily )
+    {
+        m_LastPeerEndpoint.clear();
+        m_PeerAddressFamily = preference;
+    }
+    auto &last = m_LastPeerEndpoint[item.GetCallsign()];
+    auto next = std::find(endpoints.begin(), endpoints.end(), last);
+    if ( next == endpoints.end() || ++next == endpoints.end() )
+        next = endpoints.begin();
+    last = *next;
+    return last;
+}
+
+void CProtocol::ResetPeerEndpoint(const CCallsign &callsign)
+{
+    std::lock_guard<std::mutex> lock(m_PeerEndpointMutex);
+    m_LastPeerEndpoint.erase(callsign);
+}
 
 ////////////////////////////////////////////////////////////////////////////////////////
 // thread join helper
@@ -123,17 +168,14 @@ bool CProtocol::Init(void)
     m_bStopThread = false;
     m_bStopTxThread = false;
 
-    // start RX thread (or legacy single thread for unconverted protocols)
-    m_pThread = new std::thread(CProtocol::RxThread, this);
-
-    // start TX thread if protocol uses split-thread mode
-    if ( UsesSplitThreads() )
-    {
-        m_pTxThread = new std::thread(CProtocol::TxThread, this);
-    }
-
-    // done
     return true;
+}
+
+void CProtocol::StartThreads(void)
+{
+    m_pThread = new std::thread(CProtocol::RxThread, this);
+    if ( UsesSplitThreads() )
+        m_pTxThread = new std::thread(CProtocol::TxThread, this);
 }
 
 void CProtocol::Close(void)
@@ -328,7 +370,7 @@ CPacketStream *CProtocol::GetStream(uint16 uiStreamId, const CIp *Ip)
             else if ( m_Streams[i]->GetOwnerIp() != NULL )
             {
                 // Compare only the address part, not the port
-                if ( Ip->GetAddr() == m_Streams[i]->GetOwnerIp()->GetAddr() )
+                if ( Ip->IsSameAddress(*m_Streams[i]->GetOwnerIp()) )
                 {
                     stream = m_Streams[i];
                 }
@@ -337,6 +379,27 @@ CPacketStream *CProtocol::GetStream(uint16 uiStreamId, const CIp *Ip)
     }
     // done
     return stream;
+}
+
+uint32 CProtocol::EndpointStreamId(const CIp &ip)
+{
+    if ( ip.GetFamily() == AF_INET )
+        return ip.GetAddr() ^ (uint32)(MAKEDWORD(ip.GetPort(), ip.GetPort()));
+    if ( ip.GetFamily() != AF_INET6 )
+        return 0;
+
+    const auto &address = *reinterpret_cast<const sockaddr_in6 *>(ip.GetSockAddr());
+    // Hash the IPv6 address, scope and port. Wire stream IDs use the low 16 bits.
+    uint32 hash = 2166136261u;
+    for ( auto byte : address.sin6_addr.s6_addr )
+        hash = (hash ^ byte) * 16777619u;
+    for ( unsigned int shift = 0; shift < 32; shift += 8 )
+        hash = (hash ^ ((address.sin6_scope_id >> shift) & 0xffu)) * 16777619u;
+    const auto port = ntohs(ip.GetPort());
+    hash = (hash ^ (port >> 8)) * 16777619u;
+    hash = (hash ^ (port & 0xffu)) * 16777619u;
+
+    return (hash & 0xffffu) != 0 ? hash : 1u;
 }
 
 uint16 CProtocol::AllocateGlobalStreamIdNonce(void)

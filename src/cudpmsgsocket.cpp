@@ -25,6 +25,7 @@
 #include "main.h"
 #include <string.h>
 #include "cudpmsgsocket.h"
+#include "creflector.h"
 
 ////////////////////////////////////////////////////////////////////////////////////////
 // open
@@ -33,8 +34,8 @@ bool CUdpMsgSocket::Open(uint16 uiPort)
     bool ret;
     int on = 1;
 
-    ret = CUdpSocket::Open(uiPort);
-    setsockopt(m_Socket, IPPROTO_IP, IP_PKTINFO, (char *)&on, sizeof(on));
+    ret = CUdpSocket::Open(uiPort, g_Reflector.GetListenIp());
+    setsockopt(GetSocket(), IPPROTO_IP, IP_PKTINFO, (char *)&on, sizeof(on));
 
     return ret;
 }
@@ -60,7 +61,7 @@ int CUdpMsgSocket::Receive(CBuffer *Buffer, CIp *Ip, int timeout)
     } Control;
 
     // socket valid ?
-    if ( m_Socket != -1 )
+    if ( GetSocket() != -1 )
     {
         // allocate buffer
         Buffer->resize(UDP_MSG_BUFFER_LENMAX);
@@ -80,13 +81,13 @@ int CUdpMsgSocket::Receive(CBuffer *Buffer, CIp *Ip, int timeout)
 
         // control socket
         FD_ZERO(&FdSet);
-        FD_SET(m_Socket, &FdSet);
+        FD_SET(GetSocket(), &FdSet);
         tv.tv_sec = timeout / 1000;
         tv.tv_usec = (timeout % 1000) * 1000;
-        select(m_Socket + 1, &FdSet, 0, 0, &tv);
+        select(GetSocket() + 1, &FdSet, 0, 0, &tv);
         
         // read
-        iRecvLen = (int)recvmsg(m_Socket, &Msg, 0);
+        iRecvLen = (int)recvmsg(GetSocket(), &Msg, 0);
         
         // handle
         if ( iRecvLen != -1 )

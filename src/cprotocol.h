@@ -27,6 +27,7 @@
 
 #include <atomic>
 #include <mutex>
+#include <map>
 #include <condition_variable>
 #include "cudpsocket.h"
 #include "cpacketstream.h"
@@ -69,6 +70,8 @@
 ////////////////////////////////////////////////////////////////////////////////////////
 // class
 
+class CCallsignListItem;
+
 class CProtocol
 {
 public:
@@ -80,6 +83,7 @@ public:
     
     // initialization
     virtual bool Init(void);
+    virtual void StartThreads(void);
     virtual void Close(void);
     
     // queue
@@ -116,6 +120,8 @@ protected:
     CPacketStream *GetStream(uint16, const CIp * = NULL);
     void CheckStreamsTimeout(void);
 
+    static uint32 EndpointStreamId(const CIp &);
+
     // shared per-transmission stream-id nonce generator
     //
     // YSF / NXDN / P25 cross-mode allocate fresh stream-ids on each new
@@ -139,6 +145,9 @@ protected:
     // keepalive helpers
     virtual void HandleKeepalives(void) {}
 
+    CIp NextPeerEndpoint(const CCallsignListItem &, uint16 defaultPort);
+    void ResetPeerEndpoint(const CCallsign &);
+
     // syntax helper
     bool IsNumber(char) const;
     bool IsLetter(char) const;
@@ -151,6 +160,9 @@ protected:
 protected:
     // socket
     CUdpSocket      m_Socket;
+    std::mutex m_PeerEndpointMutex;
+    std::map<CCallsign, CIp> m_LastPeerEndpoint;
+    std::string m_PeerAddressFamily;
     
     // streams
     std::vector<CPacketStream *> m_Streams;

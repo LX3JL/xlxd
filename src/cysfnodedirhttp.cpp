@@ -23,11 +23,8 @@
 // ----------------------------------------------------------------------------
 
 #include <string.h>
-#include <sys/time.h>
-#include <sys/socket.h>
-#include <fcntl.h>
-#include <errno.h>
 #include <chrono>
+#include "chttpconnect.h"
 #include "main.h"
 #include "creflector.h"
 #include "cysfnodedirhttp.h"
@@ -104,94 +101,14 @@ bool CYsfNodeDirHttp::RefreshContent(const CBuffer &buffer)
 // httpd helpers
 
 #define YSFNODE_HTTPGET_SIZEMAX        (256)
-#define HTTPGET_CONNECT_TIMEOUT_SEC    (10)
 #define HTTPGET_RW_TIMEOUT_SEC         (5)
 #define HTTPGET_TOTAL_TIMEOUT_SEC      (60)
 
-// Non-blocking connect with a bounded timeout. See cdmriddirhttp.cpp for
-// rationale — same helper duplicated here to keep this translation unit
-// self-contained.
-static bool YsfHttpConnectWithTimeout(int sock, const struct sockaddr *addr, socklen_t addrlen, int timeoutSec)
-{
-    int flags = ::fcntl(sock, F_GETFL, 0);
-    if ( flags < 0 ) return false;
-    if ( ::fcntl(sock, F_SETFL, flags | O_NONBLOCK) < 0 ) return false;
-
-    int rc = ::connect(sock, addr, addrlen);
-    if ( rc == 0 )
-    {
-        ::fcntl(sock, F_SETFL, flags);
-        return true;
-    }
-    if ( errno != EINPROGRESS )
-    {
-        ::fcntl(sock, F_SETFL, flags);
-        return false;
-    }
-
-    fd_set wset;
-    FD_ZERO(&wset);
-    FD_SET(sock, &wset);
-    struct timeval tv;
-    tv.tv_sec = timeoutSec;
-    tv.tv_usec = 0;
-    rc = ::select(sock + 1, NULL, &wset, NULL, &tv);
-    if ( rc <= 0 )
-    {
-        ::fcntl(sock, F_SETFL, flags);
-        return false;
-    }
-
-    int soerr = 0;
-    socklen_t slen = sizeof(soerr);
-    if ( ::getsockopt(sock, SOL_SOCKET, SO_ERROR, &soerr, &slen) < 0 || soerr != 0 )
-    {
-        ::fcntl(sock, F_SETFL, flags);
-        return false;
-    }
-
-    ::fcntl(sock, F_SETFL, flags);
-    return true;
-}
-
 bool CYsfNodeDirHttp::HttpGet(const char *hostname, const char *filename, int port, CBuffer *buffer)
 {
-    bool ok = false;
-    int sock_id;
-
-    if ( (sock_id = ::socket(AF_INET, SOCK_STREAM, 0)) < 0 )
-    {
-        std::cout << "Failed to open wget socket" << std::endl;
+    const int sock_id = HttpConnect(hostname, port, HTTPGET_RW_TIMEOUT_SEC);
+    if ( sock_id < 0 )
         return false;
-    }
-
-    // Per-operation send/receive timeouts bound any single read()/write()
-    // call so a stalled peer cannot wedge this thread forever.
-    struct timeval rwto;
-    rwto.tv_sec = HTTPGET_RW_TIMEOUT_SEC;
-    rwto.tv_usec = 0;
-    ::setsockopt(sock_id, SOL_SOCKET, SO_RCVTIMEO, &rwto, sizeof(rwto));
-    ::setsockopt(sock_id, SOL_SOCKET, SO_SNDTIMEO, &rwto, sizeof(rwto));
-
-    struct sockaddr_in servaddr;
-    struct hostent *hp;
-    ::memset(&servaddr, 0, sizeof(servaddr));
-    if ( (hp = ::gethostbyname(hostname)) == NULL )
-    {
-        std::cout << "Host " << hostname << " not found" << std::endl;
-        ::close(sock_id);
-        return false;
-    }
-    ::memcpy((char *)&servaddr.sin_addr.s_addr, (char *)hp->h_addr, hp->h_length);
-    servaddr.sin_port = htons(port);
-    servaddr.sin_family = AF_INET;
-
-    if ( !YsfHttpConnectWithTimeout(sock_id, (struct sockaddr *)&servaddr, sizeof(servaddr), HTTPGET_CONNECT_TIMEOUT_SEC) )
-    {
-        std::cout << "Cannot establish connection with host " << hostname << std::endl;
-        ::close(sock_id);
-        return false;
-    }
 
     char request[YSFNODE_HTTPGET_SIZEMAX];
     int requestLen = ::snprintf(request, sizeof(request),
@@ -203,6 +120,7 @@ bool CYsfNodeDirHttp::HttpGet(const char *hostname, const char *filename, int po
     }
 
     buffer->clear();
+    bool ok = false;
     const auto deadline = std::chrono::steady_clock::now() +
                           std::chrono::seconds(HTTPGET_TOTAL_TIMEOUT_SEC);
     while ( std::chrono::steady_clock::now() < deadline )

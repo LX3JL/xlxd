@@ -44,9 +44,15 @@ public:
 
     // file io
     bool LoadFromFile(const char *);
+    void RefreshAddresses(void);
+    bool RejectAllPeers(void) const { return m_RejectAllPeers; }
 
     // find by IP
     CCallsignListItem *FindListItemByIp(const CIp &);
+
+private:
+    bool m_HasLoadedList = false;
+    bool m_RejectAllPeers = false;
 };
 
 

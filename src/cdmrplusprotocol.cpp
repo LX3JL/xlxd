@@ -951,5 +951,5 @@ void CDmrplusProtocol::ReplaceEMBInBuffer(CBuffer *buffer, uint8 uiDmrPacketId) 
 // uiStreamId helpers
 uint32 CDmrplusProtocol::IpToStreamId(const CIp &ip) const
 {
-    return ip.GetAddr() ^ (uint32)(MAKEDWORD(ip.GetPort(), ip.GetPort()));
+    return EndpointStreamId(ip);
 }

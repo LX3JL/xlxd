@@ -56,6 +56,7 @@ public:
     // start-up settings
     const char *GetCallsign(void) const         { return m_Callsign.c_str(); }
     const char *GetListenIp(void) const         { return m_ListenIp.c_str(); }
+    const char *GetListenIpv6(void) const       { return m_ListenIpv6.c_str(); }
     uint16 GetPort(const char *) const;
     const char *GetPath(const char *) const;
     // callsign outbound D-Plus peer links log in with, empty = REFnnn
@@ -67,6 +68,7 @@ public:
     std::string GetJsonApiKey(void) const;
 
     // live settings
+    std::string GetPeerAddressFamily(void) const;
     int GetVoiceTos(void) const                 { return m_VoiceTos; }
     bool IsYsfAutolinkEnabled(void) const       { return m_bYsfAutolink; }
     char GetYsfAutolinkModule(void) const       { return m_cYsfAutolinkModule; }
@@ -100,6 +102,7 @@ protected:
     std::map<std::string, std::string>  m_StartValues;
     std::string                         m_Callsign;
     std::string                         m_ListenIp;
+    std::string                         m_ListenIpv6;
 
     // live settings
     std::atomic<int>                    m_VoiceTos;     // TOS byte for voice packets, -1 for no marking

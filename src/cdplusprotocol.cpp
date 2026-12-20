@@ -257,6 +257,7 @@ void CDplusProtocol::RxTask(void)
                     EncodeLinkPacket(&linkBuffer, dplusPeer->GetRemoteModule());
                     m_Socket.Send(linkBuffer, Ip, dplusPeer->GetPort());
 
+                    ResetPeerEndpoint(dplusPeer->GetCallsign());
                     dplusPeer->SetConnectionState(DPLUS_PEER_STATE_CONNECTED);
                     dplusPeer->Alive();
 
@@ -301,7 +302,7 @@ void CDplusProtocol::RxTask(void)
                         CClient *client = NULL;
                         while ( (client = clients->FindNextClient(PROTOCOL_DPLUS, &clientIndex)) != NULL )
                         {
-                            if ( client->IsPeer() && (client->GetIp().GetAddr() == Ip.GetAddr()) )
+                            if ( client->IsPeer() && (client->GetIp().IsSameAddress(Ip)) )
                             {
                                 g_Reflector.ReleaseStreamOwner(client);
                                 clients->RemoveClient(client);
@@ -408,7 +409,7 @@ void CDplusProtocol::RxTask(void)
             index = -1;
             while ( (client = clients->FindNextClient(PROTOCOL_DPLUS, &index)) != NULL )
             {
-                if ( client->IsPeer() && (client->GetIp().GetAddr() == Ip.GetAddr()) )
+                if ( client->IsPeer() && (client->GetIp().IsSameAddress(Ip)) )
                 {
                     client->Alive();
                 }
@@ -425,7 +426,8 @@ void CDplusProtocol::RxTask(void)
             uint8 loginTag[] = { 0x1C, 0xC0, 0x04, 0x00 };
             if ( Buffer.size() == 28 && ::memcmp(Buffer.data(), loginTag, sizeof(loginTag)) == 0 )
             {
-                uint32 addr = Ip.GetAddr();
+                CIp addr = Ip;
+                addr.SetPort(0);
                 if ( m_RejectTrackers.find(addr) == m_RejectTrackers.end() &&
                      m_RejectTrackers.size() >= MAX_REJECT_TRACKERS )
                 {
@@ -1383,7 +1385,7 @@ CCallsignListItem *CDplusProtocol::FindRefPeerByIp(CPeerCallsignList *list, cons
     {
         CCallsignListItem *listItem = &(list->data()[i]);
         if ( IsRefPeerCallsign(listItem->GetCallsign()) &&
-             (listItem->GetIp().GetAddr() == ip.GetAddr()) )
+             (listItem->HasAddress(ip)) )
         {
             item = listItem;
             break;
@@ -1484,7 +1486,7 @@ void CDplusProtocol::HandleDplusPeerLinks(void)
             CClient *client = NULL;
             while ( (client = clients->FindNextClient(PROTOCOL_DPLUS, &clientIndex)) != NULL )
             {
-                if ( client->IsPeer() && (client->GetIp().GetAddr() == peer->GetIp().GetAddr()) )
+                if ( client->IsPeer() && (client->GetIp().IsSameAddress(peer->GetIp())) )
                 {
                     g_Reflector.ReleaseStreamOwner(client);
                     clients->RemoveClient(client);
@@ -1515,15 +1517,9 @@ void CDplusProtocol::HandleDplusPeerLinks(void)
 
         if ( peers->FindPeer(item->GetCallsign(), PROTOCOL_DPLUS) == NULL )
         {
-            // resolve again peer's IP in case it's a dynamic IP
-            item->ResolveIp();
-
-            // get the port (custom or default)
-            uint16 port = item->GetPort();
-            if ( port == 0 )
-            {
-                port = DPLUS_PORT;
-            }
+            const CIp endpoint = NextPeerEndpoint(*item, DPLUS_PORT);
+            if ( !endpoint.IsValid() )
+                continue;
 
             // Create peer object in CONNECTING state
             CVersion version(1, 0, 0);
@@ -1532,8 +1528,8 @@ void CDplusProtocol::HandleDplusPeerLinks(void)
             modules[1] = item->GetRemoteModule();
             modules[2] = '\0';
 
-            CDplusPeer *newPeer = new CDplusPeer(item->GetCallsign(), item->GetIp(), modules, version);
-            newPeer->SetPort(port);
+            CDplusPeer *newPeer = new CDplusPeer(item->GetCallsign(), endpoint, modules, version);
+            newPeer->SetPort(ntohs(endpoint.GetPort()));
             newPeer->SetConnectionState(DPLUS_PEER_STATE_CONNECTING);
             newPeer->ResetConnectTimer();
 
@@ -1542,10 +1538,10 @@ void CDplusProtocol::HandleDplusPeerLinks(void)
 
             // send connect packet to initiate handshake
             std::cout << "DPlus connecting to peer " << item->GetCallsign()
-                      << " @ " << item->GetIp() << ":" << port
+                      << " @ " << endpoint.ToEndpointString()
                       << " (local " << modules[0] << " -> remote " << modules[1] << ")" << std::endl;
             EncodeConnectPacket(&buffer);
-            m_Socket.Send(buffer, item->GetIp(), port);
+            m_Socket.Send(buffer, endpoint);
         }
     }
 
@@ -1593,7 +1589,7 @@ void CDplusProtocol::HandleDplusPeerKeepalives(void)
             CClient *client = NULL;
             while ( (client = clients->FindNextClient(PROTOCOL_DPLUS, &clientIndex)) != NULL )
             {
-                if ( client->IsPeer() && (client->GetIp().GetAddr() == dplusPeer->GetIp().GetAddr()) )
+                if ( client->IsPeer() && (client->GetIp().IsSameAddress(dplusPeer->GetIp())) )
                 {
                     g_Reflector.ReleaseStreamOwner(client);
                     clients->RemoveClient(client);

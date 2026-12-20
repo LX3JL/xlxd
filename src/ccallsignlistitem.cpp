@@ -22,6 +22,7 @@
 //    along with Foobar.  If not, see <http://www.gnu.org/licenses/>.
 // ----------------------------------------------------------------------------
 
+#include <algorithm>
 #include <string.h>
 #include "main.h"
 #include "ccallsignlistitem.h"
@@ -40,7 +41,7 @@ CCallsignListItem::CCallsignListItem(const CCallsign &callsign, const CIp &ip, c
 {
     m_Callsign = callsign;
     ::memset(m_szUrl, 0, sizeof(m_szUrl));
-    m_Ip = ip;
+    m_Addresses.push_back(ip);
     m_uiPort = 0;
     if ( modules != NULL )
     {
@@ -71,7 +72,8 @@ CCallsignListItem::CCallsignListItem(const CCallsign &callsign, const char *url,
 {
     m_Callsign = callsign;
     ::strncpy(m_szUrl, url, URL_MAXLEN);
-    m_Ip = CIp(m_szUrl);
+    m_szUrl[URL_MAXLEN] = '\0';
+    ResolveAddresses();
     m_uiPort = 0;
     if ( modules != NULL )
     {
@@ -102,11 +104,25 @@ CCallsignListItem::CCallsignListItem(const CCallsignListItem &item)
 {
     m_Callsign = item.m_Callsign;
     ::memcpy(m_szUrl, item.m_szUrl, sizeof(m_szUrl));
-    m_Ip = item.m_Ip;
+    m_Addresses = item.m_Addresses;
     ::memcpy(m_Modules, item.m_Modules, sizeof(m_Modules));
     m_uiPort = item.m_uiPort;
 }
 
+
+void CCallsignListItem::ResolveAddresses(void)
+{
+    if ( m_szUrl[0] != '\0' )
+    {
+        m_Addresses = CIp::ResolveAll(m_szUrl, true, true);
+    }
+}
+
+bool CCallsignListItem::HasAddress(const CIp &ip) const
+{
+    return std::any_of(m_Addresses.begin(), m_Addresses.end(),
+                       [&ip](const CIp &address) { return address.IsSameAddress(ip); });
+}
 
 ////////////////////////////////////////////////////////////////////////////////////////
 // compare

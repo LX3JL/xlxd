@@ -26,6 +26,7 @@
 #include <sstream>
 #include <sys/stat.h>
 #include "cconfig.h"
+#include "cip.h"
 
 ////////////////////////////////////////////////////////////////////////////////////////
 // global objects
@@ -40,7 +41,10 @@ enum EConfigKind
     KIND_INT,           // whole number, fMin to fMax
     KIND_FLOAT,         // number, fMin to fMax
     KIND_MODULE,        // module letter
-    KIND_IP,            // IPv4 address
+    KIND_LISTEN_IPV4,   // IPv4 literal or disabled
+    KIND_LISTEN_IPV6,   // IPv6 literal or disabled
+    KIND_IP,            // IPv4 or IPv6 literal
+    KIND_ADDRESS_FAMILY,
     KIND_HOST,          // IPv4 address or hostname
     KIND_CALLSIGN,      // reflector callsign, XLX + 3 characters
     KIND_DSTAR_CALLSIGN,// station callsign, 3 to 7 letters and digits, or empty
@@ -63,9 +67,11 @@ struct SConfigKey
 static const SConfigKey g_ConfigKeys[] =
 {
     { "REFLECTOR", "CALLSIGN",             KIND_CALLSIGN, true,  0, NULL, 0, 0 },
-    { "REFLECTOR", "LISTEN_IP",            KIND_IP,       true,  0, LISTEN_IP, 0, 0 },
+    { "REFLECTOR", "LISTEN_IP",            KIND_LISTEN_IPV4, true, 0, LISTEN_IP, 0, 0 },
+    { "REFLECTOR", "LISTEN_IPV6",          KIND_LISTEN_IPV6, true, 0, LISTEN_IPV6, 0, 0 },
     { "REFLECTOR", "TRANSCODER_HOST",      KIND_HOST,     false, 0, TRANSCODER_HOST, 0, 0 },
 
+    { "NETWORK",   "ADDRESS_FAMILY",       KIND_ADDRESS_FAMILY, false, 0, "ipv6-first", 0, 0 },
     { "NETWORK",   "DSCP_MARKING_ENABLE",  KIND_INT,      false, DSCP_MARKING_ENABLE, NULL, 0, 1 },
     { "NETWORK",   "DSCP_VALUE",           KIND_INT,      false, DSCP_VALUE, NULL, 0, 63 },
 
@@ -248,13 +254,29 @@ static bool Validate(const SConfigKey &key, const std::string &text, std::string
             *value = std::string(1, module);
             return true;
         }
+        case KIND_LISTEN_IPV4:
+        case KIND_LISTEN_IPV6:
         case KIND_IP:
         {
-            struct in_addr addr;
-            if ( ::inet_pton(AF_INET, text.c_str(), &addr) != 1 )
+            if ( key.kind != KIND_IP && (text.empty() || Upper(text) == "OFF") )
+            {
+                *value = "";
+                return true;
+            }
+            const CIp ip = CIp::Parse(text.c_str());
+            if ( !ip.IsValid() ||
+                 (key.kind == KIND_LISTEN_IPV4 && ip.GetFamily() != AF_INET) ||
+                 (key.kind == KIND_LISTEN_IPV6 && ip.GetFamily() != AF_INET6) )
             {
                 return false;
             }
+            *value = ip.ToString();
+            return true;
+        }
+        case KIND_ADDRESS_FAMILY:
+        {
+            if ( text != "ipv6-first" && text != "ipv4-first" && text != "ipv4-only" )
+                return false;
             *value = text;
             return true;
         }
@@ -348,7 +370,10 @@ static const char *Range(const SConfigKey &key)
     switch ( key.kind )
     {
         case KIND_MODULE:   return "a module letter";
-        case KIND_IP:       return "an IPv4 address";
+        case KIND_LISTEN_IPV4: return "an IPv4 address, off, or empty";
+        case KIND_LISTEN_IPV6: return "an IPv6 address, off, or empty";
+        case KIND_IP:       return "an IPv4 or IPv6 address";
+        case KIND_ADDRESS_FAMILY: return "ipv6-first, ipv4-first, or ipv4-only";
         case KIND_HOST:     return "an IPv4 address or hostname";
         case KIND_CALLSIGN: return "XLX and 3 letters or digits";
         case KIND_DSTAR_CALLSIGN: return "a callsign of up to 7 characters, or empty";
@@ -403,6 +428,7 @@ bool CConfig::Load(const char *filename)
     m_StartValues = m_Values;
     m_Callsign = m_Values.at("REFLECTOR.CALLSIGN");
     m_ListenIp = m_Values.at("REFLECTOR.LISTEN_IP");
+    m_ListenIpv6 = m_Values.at("REFLECTOR.LISTEN_IPV6");
 
     Apply();
     Report();
@@ -481,6 +507,7 @@ bool CConfig::ReadFile(void)
         values[KeyId(key)] = DefaultValue(key);
     }
 
+    bool hasListenIpv6 = false;
     std::string section;
     std::string line;
     int lineNumber = 0;
@@ -548,10 +575,19 @@ bool CConfig::ReadFile(void)
                 std::cout << ")";
             }
             std::cout << std::endl;
+            if ( m_Callsign.empty() && (key->kind == KIND_LISTEN_IPV4 || key->kind == KIND_LISTEN_IPV6) )
+                return false;
             continue;
         }
         values[id] = value;
+        if ( id == "REFLECTOR.LISTEN_IPV6" )
+            hasListenIpv6 = true;
     }
+
+    // A legacy bind to a specific IPv4 address must retain its scope.
+    const auto &ipv4 = values.at("REFLECTOR.LISTEN_IP");
+    if ( !hasListenIpv6 && !ipv4.empty() && ipv4 != LISTEN_IP )
+        values.at("REFLECTOR.LISTEN_IPV6").clear();
 
     m_Values = values;
     return true;
@@ -599,6 +635,12 @@ void CConfig::ReportRestartNeeded(void) const
 
 ////////////////////////////////////////////////////////////////////////////////////////
 // get
+
+std::string CConfig::GetPeerAddressFamily(void) const
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    return m_Values.at("NETWORK.ADDRESS_FAMILY");
+}
 
 std::string CConfig::GetTranscoderHost(void) const
 {

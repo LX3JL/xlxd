@@ -77,6 +77,7 @@ public:
     
     // initialization
     bool Init(void);
+    void StartThreads(void) override;
 
     // close
     void Close(void);

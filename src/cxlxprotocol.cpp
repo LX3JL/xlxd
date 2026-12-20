@@ -167,7 +167,7 @@ void CXlxProtocol::Task(void)
             {
                 // already connected ?
                 CPeers *peers = g_Reflector.GetPeers();
-                if ( peers->FindPeer(Callsign, Ip, PROTOCOL_XLX) == NULL )
+                if ( peers->FindPeer(Callsign, PROTOCOL_XLX) == NULL )
                 {
                     // create the new peer
                     // this also create one client per module
@@ -175,6 +175,7 @@ void CXlxProtocol::Task(void)
 
                     // append the peer to reflector peer list
                     // this also add all new clients to reflector client list
+                    ResetPeerEndpoint(Callsign);
                     peers->AddPeer(peer);
                 }
                 g_Reflector.ReleasePeers();
@@ -445,12 +446,14 @@ void CXlxProtocol::HandlePeerLinks(void)
 
         if ( peers->FindPeer(item->GetCallsign(), PROTOCOL_XLX) == NULL )
         {
-            // resolve peer's IP in case it's dynamic
-            item->ResolveIp();
+            const CIp endpoint = NextPeerEndpoint(*item, XLX_PORT);
+            if ( !endpoint.IsValid() )
+                continue;
+
             // send connect packet to re-initiate peer link
             EncodeConnectPacket(&buffer, item->GetModules());
-            m_Socket.Send(buffer, item->GetIp(), XLX_PORT);
-            std::cout << "Sending connect packet to XLX peer " << item->GetCallsign() << " @ " << item->GetIp() << " for modules " << item->GetModules() << std::endl;
+            m_Socket.Send(buffer, endpoint);
+            std::cout << "Sending connect packet to XLX peer " << item->GetCallsign() << " @ " << endpoint.ToEndpointString() << " for modules " << item->GetModules() << std::endl;
         }
     }
 

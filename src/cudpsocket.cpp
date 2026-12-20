@@ -24,316 +24,216 @@
 
 #include "main.h"
 #include "cconfig.h"
-#include <string.h>
 #include "creflector.h"
 #include "cudpsocket.h"
 
-
-////////////////////////////////////////////////////////////////////////////////////////
-// constructor
-
-CUdpSocket::CUdpSocket()
-{
-    m_Socket = -1;
-}
-
-////////////////////////////////////////////////////////////////////////////////////////
-// destructor
+#include <algorithm>
+#include <cstring>
+#include <poll.h>
 
 CUdpSocket::~CUdpSocket()
 {
-    if ( m_Socket != -1 )
+    Close();
+}
+
+bool CUdpSocket::Open(uint16 port)
+{
+    Close();
+    const auto &ipv4 = g_Reflector.GetListenIp();
+    const auto &ipv6 = g_Reflector.GetListenIpv6();
+    if ( (ipv4.IsValid() && !Bind(port, ipv4)) || (ipv6.IsValid() && !Bind(port, ipv6)) )
     {
         Close();
+        return false;
     }
+    return SupportsFamily(AF_INET) || SupportsFamily(AF_INET6);
 }
 
-////////////////////////////////////////////////////////////////////////////////////////
-// open & close
-
-bool CUdpSocket::Open(uint16 uiPort)
+bool CUdpSocket::Open(uint16 port, const CIp &ip)
 {
-    return Open(uiPort, g_Reflector.GetListenIp());
-}
-
-bool CUdpSocket::Open(uint16 uiPort, const CIp &Ip)
-{
-    bool open = false;
-
-    // create socket
-    m_Socket = socket(PF_INET,SOCK_DGRAM,0);
-    if ( m_Socket != -1 )
+    Close();
+    if ( !ip.IsValid() )
     {
-        // initialize sockaddr struct
-        ::memset(&m_SocketAddr, 0, sizeof(struct sockaddr_in));
-        m_SocketAddr.sin_family = AF_INET;
-        m_SocketAddr.sin_port = htons(uiPort);
-        m_SocketAddr.sin_addr.s_addr = Ip.GetAddr();
+        errno = EAFNOSUPPORT;
+        return false;
+    }
+    return Bind(port, ip);
+}
 
-        if ( bind(m_Socket, (struct sockaddr *)&m_SocketAddr, sizeof(struct sockaddr_in)) == 0 )
-        {
-            fcntl(m_Socket, F_SETFL, O_NONBLOCK);
+bool CUdpSocket::Bind(uint16 port, const CIp &ip)
+{
+    const int family = ip.GetFamily();
+    const int fd = socket(family, SOCK_DGRAM, 0);
+    CIp local(ip);
+    local.SetPort(htons(port));
 
-            // IP_TOS is now set per-class in Send / SendVoice via
-            // SetTosIfChanged(), not once at socket open. The prior
-            // blanket setsockopt here marked EVERY outgoing packet with
-            // the voice DSCP, including keepalives and logins, which
-            // defeated the purpose of QoS signalling.
-            //
-            // Reset the cached TOS state here too, in case a previously-
-            // closed socket is being re-opened in the same CUdpSocket.
-            // A fresh kernel socket has IP_TOS=0 and m_iCurrentTos=0 +
-            // m_bTosValid=true matches that state, so the first
-            // SetTosIfChanged(0) after open is a no-op cache hit.
-            m_iCurrentTos = 0;
-            m_bTosValid   = true;
-
-            open = true;
-        }
-        else
-        {
-            close(m_Socket);
-            m_Socket = -1;
-        }
+    if ( fd < 0 )
+    {
+        const int error = errno;
+        std::cout << "Cannot open UDP socket for " << local.ToEndpointString()
+                  << " (" << std::strerror(error) << ")" << std::endl;
+        errno = error;
+        return false;
     }
 
-    // done
-    return open;
-}
-
-void CUdpSocket::Close(void)
-{
-    if ( m_Socket != -1 )
+    const int yes = 1;
+    if ( (family == AF_INET6 && setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &yes, sizeof(yes)) < 0)
+         || fcntl(fd, F_SETFL, O_NONBLOCK) < 0
+         || bind(fd, local.GetSockAddr(), local.GetSockAddrLen()) < 0 )
     {
-        close(m_Socket);
-        m_Socket = -1;
+        const int error = errno;
+        close(fd);
+        std::cout << "Cannot bind UDP socket to " << local.ToEndpointString()
+                  << " (" << std::strerror(error) << ")" << std::endl;
+        errno = error;
+        return false;
     }
+
+    Socket &sock = family == AF_INET ? m_Ipv4 : m_Ipv6;
+    std::lock_guard<std::mutex> lock(sock.sendMutex);
+    sock.fd = fd;
+    return true;
 }
 
-////////////////////////////////////////////////////////////////////////////////////////
-// read
-
-int CUdpSocket::Receive(CBuffer *Buffer, CIp *Ip, int timeout)
+void CUdpSocket::Close()
 {
-    struct sockaddr_in Sin;
-    fd_set FdSet;
-    unsigned int uiFromLen = sizeof(struct sockaddr_in);
-    int iRecvLen = -1;
-    struct timeval tv;
-    
-    // socket valid ?
-    if ( m_Socket != -1 )
+    for ( Socket *sock : {&m_Ipv4, &m_Ipv6} )
     {
-        // control socket
-        FD_ZERO(&FdSet);
-        FD_SET(m_Socket, &FdSet);
-        tv.tv_sec = timeout / 1000;
-        tv.tv_usec = (timeout % 1000) * 1000;
-        select(m_Socket + 1, &FdSet, 0, 0, &tv);
-        
-        // allocate buffer
-        Buffer->resize(UDP_BUFFER_LENMAX);
-        
-        // read
-        iRecvLen = (int)recvfrom(m_Socket,
-            (void *)Buffer->data(), UDP_BUFFER_LENMAX,
-            0, (struct sockaddr *)&Sin, &uiFromLen);
-        
-        // handle
-        if ( iRecvLen != -1 )
-        {
-            // adjust buffer size
-            Buffer->resize(iRecvLen);
-            
-            // get IP
-            Ip->SetSockAddr(&Sin);
-        }
+        std::lock_guard<std::mutex> lock(sock->sendMutex);
+        if ( sock->fd >= 0 )
+            close(sock->fd);
+        sock->fd = -1;
+        sock->tos = 0;
+        sock->tosValid = true;
     }
- 
-    // done
-    return iRecvLen;
+    m_ReceiveIpv6First = false;
 }
 
-////////////////////////////////////////////////////////////////////////////////////////
-// TOS class switching — applied via per-class setsockopt with caching so
-// bursts of same-class sends pay the syscall only once per class switch.
-// IPv4 uses IP_TOS; a future IPv6 port would need IPV6_TCLASS alongside.
-//
-// Always called — even when DSCP_MARKING_ENABLE is 0 in xlxd.ini. With
-// marking off, SendVoice() asks for tos=0 like Send(), so every send path
-// routes through here with tos=0. m_iCurrentTos starts at 0 and matches
-// the kernel default for a fresh socket, so the first call is a cache
-// hit; every subsequent send is also a cache hit. Result with marking
-// off: zero setsockopt syscalls, so the cost of this indirection is nil.
-
-// One-shot failure log for SetTosIfChanged. Shared across all sockets:
-// a kernel that rejects an IP_TOS value will reject it for every socket,
-// so a single log line per process is enough to alert the operator.
-static std::atomic<bool> g_bTosErrorLogged(false);
-
-void CUdpSocket::SetTosIfChanged(int tos)
+bool CUdpSocket::SupportsFamily(int family) const
 {
-    if ( m_Socket == -1 ) return;
-    // Cache hit is valid only when we've confirmed the kernel actually
-    // accepted the value (m_bTosValid). After a setsockopt failure the
-    // cache doesn't reflect reality, and m_bTosValid being false forces
-    // a retry regardless of what `tos` we're called with.
-    if ( m_bTosValid && tos == m_iCurrentTos ) return;
-    // IPv6: use IPPROTO_IPV6 / IPV6_TCLASS on the v6 socket.
-    if ( setsockopt(m_Socket, IPPROTO_IP, IP_TOS, &tos, sizeof(tos)) == 0 )
+    if ( family != AF_INET && family != AF_INET6 )
+        return false;
+
+    const Socket &sock = family == AF_INET ? m_Ipv4 : m_Ipv6;
+    std::lock_guard<std::mutex> lock(sock.sendMutex);
+    return sock.fd >= 0;
+}
+
+int CUdpSocket::Receive(CBuffer *buffer, CIp *ip, int timeout)
+{
+    pollfd sockets[] = {{m_Ipv4.fd, POLLIN, 0}, {m_Ipv6.fd, POLLIN, 0}};
+    if ( poll(sockets, 2, timeout) <= 0 )
+        return -1;
+
+    for ( int step = 0; step < 2; ++step )
     {
-        m_iCurrentTos = tos;
-        m_bTosValid   = true;
+        const int index = (step + m_ReceiveIpv6First) % 2;
+        const auto &sock = sockets[index];
+        if ( !(sock.revents & POLLIN) )
+            continue;
+
+        struct sockaddr_storage from = {};
+        socklen_t len = sizeof(from);
+        buffer->resize(UDP_BUFFER_LENMAX);
+        const int got = recvfrom(sock.fd, buffer->data(), buffer->size(), 0,
+                                 reinterpret_cast<struct sockaddr *>(&from), &len);
+        if ( got < 0 )
+            continue;
+
+        buffer->resize(got);
+        ip->SetSockAddr(reinterpret_cast<const struct sockaddr *>(&from), len);
+        m_ReceiveIpv6First = index == 0;
+        return got;
+    }
+    return -1;
+}
+
+void CUdpSocket::SetTosIfChanged(Socket &sock, int family, int tos)
+{
+    if ( sock.tosValid && tos == sock.tos )
+        return;
+
+    const bool ipv6 = family == AF_INET6;
+    if ( setsockopt(sock.fd, ipv6 ? IPPROTO_IPV6 : IPPROTO_IP,
+                    ipv6 ? IPV6_TCLASS : IP_TOS, &tos, sizeof(tos)) == 0 )
+    {
+        sock.tos = tos;
+        sock.tosValid = true;
         return;
     }
 
-    // setsockopt failed. The kernel's IP_TOS is unchanged — still whatever
-    // the previous successful call (or the default 0) set it to. Mark the
-    // cache invalid so the next call — with any `tos` value — misses the
-    // cache check and retries the syscall. Do NOT encode the failure
-    // state in m_iCurrentTos via a negative sentinel: Linux historically
-    // masks the `int` argument to `u8` inside ip_setsockopt, so a value
-    // of -1 becomes 0xFF (a legal TOS byte) and the retry would silently
-    // succeed on that second call, leaving the wrong TOS on the wire
-    // with no further diagnostic.
-    int saved_errno = errno;
-    m_bTosValid = false;
-
-    // Log once per process on first failure. Common causes: bad socket
-    // state (EBADF), kernel seccomp/SELinux policy rejecting IP_TOS
-    // (EPERM), or an invalid value (EINVAL) — the last only possible
-    // if DSCP_VALUE got past the xlxd.ini range check somehow
-    // (e.g. direct call with out-of-range `tos`).
-    //
-    // strerror() is not thread-safe on all platforms, but the exchange()
-    // gate ensures at most one thread reaches this branch on first
-    // failure. A garbled first-failure log line is the worst outcome;
-    // strerror_r() would eliminate the theoretical race if this ever
-    // becomes a concern. All subsequent failures skip the log entirely.
-    if ( !g_bTosErrorLogged.exchange(true) )
+    const int error = errno;
+    sock.tosValid = false;
+    static std::atomic<bool> logged[2] = {{false}, {false}};
+    if ( !logged[ipv6].exchange(true) )
     {
-        std::cout << "Warning: setsockopt(IP_TOS=" << tos
-                  << ") failed: errno=" << saved_errno
-                  << " (" << ::strerror(saved_errno) << ") — "
-                  << "QoS marking may be wrong on this kernel; "
-                  << "subsequent calls will retry per-send" << std::endl;
+        std::cout << "Warning: setsockopt(" << (ipv6 ? "IPV6_TCLASS" : "IP_TOS")
+                  << "=" << tos << ") failed (" << std::strerror(error)
+                  << "), subsequent sends will retry" << std::endl;
     }
 }
 
-////////////////////////////////////////////////////////////////////////////////////////
-// write — signalling (keepalives, logins, acks, disconnects).
-// DSCP 0 / best-effort so the voice class gets scheduled ahead of these
-// on any hop that respects DSCP.
-
-int CUdpSocket::Send(const CBuffer &Buffer, const CIp &Ip)
+int CUdpSocket::SendTo(const void *data, size_t size, const CIp &ip, bool voice)
 {
-    if ( m_Socket == -1 ) return -1;
-    SetTosIfChanged(0);
-    CIp temp(Ip);
-    return (int)::sendto(m_Socket,
-           (void *)Buffer.data(), Buffer.size(),
-           0, (struct sockaddr *)temp.GetSockAddr(), sizeof(struct sockaddr_in));
-}
-
-int CUdpSocket::Send(const char *Buffer, const CIp &Ip)
-{
-    if ( m_Socket == -1 ) return -1;
-    SetTosIfChanged(0);
-    CIp temp(Ip);
-    return (int)::sendto(m_Socket,
-           (void *)Buffer, ::strlen(Buffer),
-           0, (struct sockaddr *)temp.GetSockAddr(), sizeof(struct sockaddr_in));
-}
-
-int CUdpSocket::Send(const CBuffer &Buffer, const CIp &Ip, uint16 destport)
-{
-    if ( m_Socket == -1 ) return -1;
-    SetTosIfChanged(0);
-    CIp temp(Ip);
-    temp.GetSockAddr()->sin_port = htons(destport);
-    return (int)::sendto(m_Socket,
-                         (void *)Buffer.data(), Buffer.size(),
-                         0, (struct sockaddr *)temp.GetSockAddr(), sizeof(struct sockaddr_in));
-}
-
-int CUdpSocket::Send(const char *Buffer, const CIp &Ip, uint16 destport)
-{
-    if ( m_Socket == -1 ) return -1;
-    SetTosIfChanged(0);
-    CIp temp(Ip);
-    temp.GetSockAddr()->sin_port = htons(destport);
-    return (int)::sendto(m_Socket,
-                         (void *)Buffer, ::strlen(Buffer),
-                         0, (struct sockaddr *)temp.GetSockAddr(), sizeof(struct sockaddr_in));
-}
-
-////////////////////////////////////////////////////////////////////////////////////////
-// write - voice packets with DSCP marking
-
-// Voice TOS from xlxd.ini, read on every voice packet so a reload
-// takes effect straight away. -1 means marking is off.
-static int VoiceTos(void)
-{
-    int tos = g_Config.GetVoiceTos();
-    return (tos < 0) ? 0 : tos;
-}
-
-int CUdpSocket::SendVoice(const CBuffer &Buffer, const CIp &Ip)
-{
-    if ( m_Socket == -1 ) return -1;
-    SetTosIfChanged(VoiceTos());        // voice class — marked DSCP_VALUE
-
-    CIp temp(Ip);
-    int result;
-    int retries = 0;
-    do
+    const int family = ip.GetFamily();
+    if ( family != AF_INET && family != AF_INET6 )
     {
-        result = (int)::sendto(m_Socket,
-               (void *)Buffer.data(), Buffer.size(),
-               0, (struct sockaddr *)temp.GetSockAddr(), sizeof(struct sockaddr_in));
-        int saved_errno = errno;
-        if ( result == -1 && saved_errno == EAGAIN && retries < 5 )
-        {
-            usleep(1000);  // 1ms backoff to let kernel flush send buffer
-            // TOS persists across retries — no need to re-call SetTosIfChanged.
-            retries++;
-        }
-        else
-        {
-            break;
-        }
-    } while ( true );
+        errno = EAFNOSUPPORT;
+        return -1;
+    }
 
-    return result;
+    Socket &sock = family == AF_INET ? m_Ipv4 : m_Ipv6;
+    std::lock_guard<std::mutex> lock(sock.sendMutex);
+    if ( sock.fd < 0 )
+    {
+        errno = EAFNOSUPPORT;
+        return -1;
+    }
+    SetTosIfChanged(sock, family, voice ? std::max(0, g_Config.GetVoiceTos()) : 0);
+
+    for ( int retries = 0; ; ++retries )
+    {
+        const int sent = sendto(sock.fd, data, size, 0, ip.GetSockAddr(), ip.GetSockAddrLen());
+        if ( sent >= 0 || !voice || errno != EAGAIN || retries >= 5 )
+            return sent;
+        usleep(1000);
+    }
 }
 
-int CUdpSocket::SendVoice(const CBuffer &Buffer, const CIp &Ip, uint16 destport)
+int CUdpSocket::Send(const CBuffer &buffer, const CIp &ip)
 {
-    if ( m_Socket == -1 ) return -1;
-    SetTosIfChanged(VoiceTos());        // voice class — marked DSCP_VALUE
+    return SendTo(buffer.data(), buffer.size(), ip, false);
+}
 
-    CIp temp(Ip);
-    temp.GetSockAddr()->sin_port = htons(destport);
-    int result;
-    int retries = 0;
-    do
-    {
-        result = (int)::sendto(m_Socket,
-                         (void *)Buffer.data(), Buffer.size(),
-                         0, (struct sockaddr *)temp.GetSockAddr(), sizeof(struct sockaddr_in));
-        int saved_errno = errno;
-        if ( result == -1 && saved_errno == EAGAIN && retries < 5 )
-        {
-            usleep(1000);
-            retries++;
-        }
-        else
-        {
-            break;
-        }
-    } while ( true );
+int CUdpSocket::Send(const CBuffer &buffer, const CIp &ip, uint16 port)
+{
+    CIp dest(ip);
+    dest.SetPort(htons(port));
+    return Send(buffer, dest);
+}
 
-    return result;
+int CUdpSocket::Send(const char *buffer, const CIp &ip)
+{
+    return SendTo(buffer, std::strlen(buffer), ip, false);
+}
+
+int CUdpSocket::Send(const char *buffer, const CIp &ip, uint16 port)
+{
+    CIp dest(ip);
+    dest.SetPort(htons(port));
+    return Send(buffer, dest);
+}
+
+int CUdpSocket::SendVoice(const CBuffer &buffer, const CIp &ip)
+{
+    return SendTo(buffer.data(), buffer.size(), ip, true);
+}
+
+int CUdpSocket::SendVoice(const CBuffer &buffer, const CIp &ip, uint16 port)
+{
+    CIp dest(ip);
+    dest.SetPort(htons(port));
+    return SendVoice(buffer, dest);
 }
 
 void CUdpSocket::LogDscpStatus(void)
@@ -350,5 +250,3 @@ void CUdpSocket::LogDscpStatus(void)
         std::cout << "Voice packets not marked, DSCP marking is off" << std::endl;
     }
 }
-
-

@@ -175,20 +175,24 @@ void CP25Protocol::RxTask(void)
 
                         if ( foundInGk )
                         {
-                            // Create the P25 peer object with its client attached
-                            // (AddPeer registers the client; RemovePeer cleans it up)
-                            CVersion version(1, 0, 0);
-                            char modules[2] = { peerModule, '\0' };
-
-                            CP25Peer *newPeer = new CP25Peer(peerCallsign, Ip, modules, version);
-                            newPeer->Alive();
-                            newPeer->SetP25Tg(p25Tg);
-
-                            std::cout << "P25 peer " << peerCallsign << " connected on module " << peerModule << std::endl;
-
-                            // AddPeer registers peer and its clients in the reflector
                             CPeers *peers = g_Reflector.GetPeers();
-                            peers->AddPeer(newPeer);
+                            // Late replies from another DNS candidate can arrive after a peer connects.
+                            if ( peers->FindPeer(peerCallsign, PROTOCOL_P25) == NULL )
+                            {
+                                // Create the P25 peer object with its client attached
+                                // (AddPeer registers the client; RemovePeer cleans it up)
+                                CVersion version(1, 0, 0);
+                                char modules[2] = { peerModule, '\0' };
+
+                                CP25Peer *newPeer = new CP25Peer(peerCallsign, Ip, modules, version);
+                                newPeer->Alive();
+                                newPeer->SetP25Tg(p25Tg);
+
+                                std::cout << "P25 peer " << peerCallsign << " connected on module " << peerModule << std::endl;
+
+                                ResetPeerEndpoint(newPeer->GetCallsign());
+                                peers->AddPeer(newPeer);
+                            }
                             g_Reflector.ReleasePeers();
                         }
                     }
@@ -652,7 +656,6 @@ void CP25Protocol::HandleQueue(void)
             CCallsignListItem *item = &((list->data())[li]);
             if ( IsP25PeerCallsign(item->GetCallsign()) && item->GetPort() != 0 )
             {
-                item->ResolveIp();
                 peerPortByName.push_back(std::make_pair(item->GetCallsign(), item->GetPort()));
             }
         }
@@ -854,7 +857,7 @@ void CP25Protocol::HandlePeerLinks(void)
     // before acquiring Peers lock — prevents GK+Peers lock-order inversion
     struct P25PeerInfo {
         CCallsign callsign;
-        CIp       ip;
+        CCallsignListItem config;
         uint16    port;
         char      modules[2];
     };
@@ -868,8 +871,7 @@ void CP25Protocol::HandlePeerLinks(void)
             {
                 P25PeerInfo info;
                 info.callsign = item->GetCallsign();
-                item->ResolveIp();
-                info.ip = item->GetIp();
+                info.config = *item;
                 info.port = item->GetPort();
                 ::strncpy(info.modules, item->GetModules(), 1);
                 info.modules[1] = '\0';
@@ -913,18 +915,16 @@ void CP25Protocol::HandlePeerLinks(void)
     {
         if ( peers->FindPeer(gkPeers[i].callsign, PROTOCOL_P25) == NULL )
         {
-            if ( gkPeers[i].port == 0 )
-            {
-                std::cout << "P25 peer " << gkPeers[i].callsign << " has no port configured - skipping" << std::endl;
+            const CIp endpoint = NextPeerEndpoint(gkPeers[i].config, gkPeers[i].port);
+            if ( !endpoint.IsValid() )
                 continue;
-            }
 
             // send poll packet to initiate connection
             std::cout << "P25 connecting to peer " << gkPeers[i].callsign
-                      << " @ " << gkPeers[i].ip << ":" << gkPeers[i].port
+                      << " @ " << endpoint.ToEndpointString()
                       << " on module " << gkPeers[i].modules << std::endl;
             EncodePollPacket(&buffer, g_Reflector.GetCallsign());
-            m_Socket.Send(buffer, gkPeers[i].ip, gkPeers[i].port);
+            m_Socket.Send(buffer, endpoint);
         }
     }
 
@@ -945,7 +945,6 @@ void CP25Protocol::HandlePeerKeepalives(void)
             CCallsignListItem *item = &((list->data())[i]);
             if ( IsP25PeerCallsign(item->GetCallsign()) && item->GetPort() != 0 )
             {
-                item->ResolveIp();
                 peerPortByName.push_back(std::make_pair(item->GetCallsign(), item->GetPort()));
             }
         }
@@ -1225,7 +1224,7 @@ CCallsignListItem *CP25Protocol::FindP25PeerByIp(CPeerCallsignList *list, const 
         // Check if this is a P25 peer (callsign starts with "P25" + digit)
         if ( IsP25PeerCallsign(item->GetCallsign()) )
         {
-            if ( item->GetIp().GetAddr() == ip.GetAddr() )
+            if ( item->HasAddress(ip) )
             {
                 uint16 itemPort = item->GetPort();
                 if ( itemPort == 0 || ::htons(itemPort) == ip.GetPort() )
@@ -1302,16 +1301,7 @@ bool CP25Protocol::P25IdToCallsign(uint32_t p25Id, CCallsign *callsign) const
 uint32 CP25Protocol::IpToStreamId(const CIp &ip) const
 {
     // XOR port into both halves to distinguish localhost peers on different ports
-    return ip.GetAddr() ^ (uint32)(MAKEDWORD(ip.GetPort(), ip.GetPort()));
-}
-
-// Build the map key. (addr<<16)|port keeps the same source endpoint
-// keyed identically for header / voice / TDU frames within one
-// transmission, and distinguishes localhost peers using different
-// ephemeral ports.
-static inline uint64_t P25SourceKey(const CIp &ip)
-{
-    return ((uint64_t)ip.GetAddr() << 16) | (uint64_t)(ip.GetPort() & 0xFFFFu);
+    return EndpointStreamId(ip);
 }
 
 // Allocate a fresh reflector-side stream-id for a NEW transmission
@@ -1324,8 +1314,6 @@ uint32 CP25Protocol::AllocateNewStreamIdForSource(const CIp &ip)
 {
     std::lock_guard<std::mutex> lock(m_SourceStatesMutex);
 
-    const uint64_t key = P25SourceKey(ip);
-
     for (int attempts = 0; attempts < 65535; attempts++)
     {
         uint32 candidate = (uint32)AllocateGlobalStreamIdNonce();
@@ -1333,7 +1321,7 @@ uint32 CP25Protocol::AllocateNewStreamIdForSource(const CIp &ip)
         bool collision = false;
         for (const auto &entry : m_SourceStates)
         {
-            if (entry.first != key && entry.second == candidate)
+            if (!(entry.first == ip) && entry.second == candidate)
             {
                 collision = true;
                 break;
@@ -1341,14 +1329,14 @@ uint32 CP25Protocol::AllocateNewStreamIdForSource(const CIp &ip)
         }
         if (!collision)
         {
-            m_SourceStates[key] = candidate;
+            m_SourceStates[ip] = candidate;
             return candidate;
         }
     }
 
     // Pathological fallback (would need 65535 simultaneous active sources).
     uint32 fallback = IpToStreamId(ip);
-    m_SourceStates[key] = fallback;
+    m_SourceStates[ip] = fallback;
     return fallback;
 }
 
@@ -1359,7 +1347,7 @@ uint32 CP25Protocol::AllocateNewStreamIdForSource(const CIp &ip)
 uint32 CP25Protocol::LookupStreamIdForSource(const CIp &ip) const
 {
     std::lock_guard<std::mutex> lock(m_SourceStatesMutex);
-    auto it = m_SourceStates.find(P25SourceKey(ip));
+    auto it = m_SourceStates.find(ip);
     if (it != m_SourceStates.end())
     {
         return it->second;
@@ -1377,7 +1365,7 @@ uint32 CP25Protocol::LookupStreamIdForSource(const CIp &ip) const
 bool CP25Protocol::HasActiveStreamIdForSource(const CIp &ip) const
 {
     std::lock_guard<std::mutex> lock(m_SourceStatesMutex);
-    return m_SourceStates.find(P25SourceKey(ip)) != m_SourceStates.end();
+    return m_SourceStates.find(ip) != m_SourceStates.end();
 }
 
 // Drop the IP→sid mapping after the TDU is processed. The next LDU1
@@ -1385,5 +1373,5 @@ bool CP25Protocol::HasActiveStreamIdForSource(const CIp &ip) const
 void CP25Protocol::ReleaseStreamIdForSource(const CIp &ip)
 {
     std::lock_guard<std::mutex> lock(m_SourceStatesMutex);
-    m_SourceStates.erase(P25SourceKey(ip));
+    m_SourceStates.erase(ip);
 }

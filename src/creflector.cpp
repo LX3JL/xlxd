@@ -25,7 +25,7 @@
 
 #include "main.h"
 #include "cconfig.h"
-#include <string.h>
+#include <cstring>
 #include <chrono>
 #include "creflector.h"
 #include "cgatekeeper.h"
@@ -797,11 +797,11 @@ void CReflector::RouterThread(CReflector *This, CPacketStream *streamIn)
             // iterate on all protocols
             for ( int i = 0; i < This->m_Protocols.Size(); i++ )
             {
-                // duplicate packet
-                CPacket *packetClone = packet->Duplicate();
-
-                // get protocol
                 CProtocol *protocol = This->m_Protocols.GetProtocol(i);
+                if ( protocol == nullptr )
+                    continue;
+
+                CPacket *packetClone = packet->Duplicate();
 
                 // if packet is header, update RPT2 according to protocol
                 if ( packetClone->IsDvHeader() )
@@ -947,7 +947,7 @@ void CReflector::JsonReportThread(CReflector *This)
     const std::string apikey = g_Config.GetJsonApiKey();
 
     // create listening socket, bound to the configured IP (loopback by default)
-    CIp BindIp(g_Config.GetJsonBindIp());
+    const CIp BindIp = CIp::Parse(g_Config.GetJsonBindIp());
     if ( Socket.Open(g_Config.GetPort("JSON_PORT"), BindIp) )
     {
         // and loop
@@ -1464,143 +1464,68 @@ void CReflector::SendJsonOffairObject(CUdpSocket &Socket, CIp &Ip, const CCallsi
 
 #ifdef __linux__
 #include <netpacket/packet.h>
-bool CReflector::UpdateListenMac(void)
-{
-    struct ifaddrs *ifap, *ifaptr;
-    char host[NI_MAXHOST];
-    char *ifname = NULL;
-    bool found = false;
-    
-    // iterate through all our AF_INET interface to find the one
-    // of our listening ip
-    if ( getifaddrs(&ifap) == 0 )
-    {
-        for ( ifaptr = ifap; (ifaptr != NULL) && !found; ifaptr = (ifaptr)->ifa_next )
-        {
-            // is it an AF_INET?
-            if ( ifaptr->ifa_addr && ifaptr->ifa_addr->sa_family == AF_INET )
-            {
-                // get the IP
-                if ( getnameinfo(ifaptr->ifa_addr,
-                        sizeof(struct sockaddr_in),
-                        host, NI_MAXHOST,
-                        NULL, 0, NI_NUMERICHOST) == 0 )
-                {
-                    if ( CIp(host) == m_Ip )
-                    {
-                        // yes, found it
-                        found = true;
-                        ifname = new char[strlen(ifaptr->ifa_name)+1];
-                        strcpy(ifname, ifaptr->ifa_name);
-                    }
-                }
-            }
-           
-        }
-        freeifaddrs(ifap);
-    }
-    
-    // if listening interface name found, iterate again
-    // to find the corresponding AF_PACKET interface
-    if ( found )
-    {
-        found = false;
-        if ( getifaddrs(&ifap) == 0 )
-        {
-            for ( ifaptr = ifap; (ifaptr != NULL) && !found; ifaptr = (ifaptr)->ifa_next )
-            {
-                if ( !strcmp((ifaptr)->ifa_name, ifname) && (ifaptr->ifa_addr->sa_family == AF_PACKET) )
-                {
-                    found = true;
-                    struct sockaddr_ll *s = (struct sockaddr_ll *)(ifaptr->ifa_addr);
-                    for ( int i = 0; i < 6; i++ )
-                    {
-                        m_Mac[i] = s->sll_addr[i];
-                    }
-                }
-            }
-        }
-        freeifaddrs(ifap);
-    }
-    
-    // done
-    return found;
-}
+#elif defined(__APPLE__) && defined(__MACH__)
+#include <net/if_dl.h>
 #endif
 
-#if defined(__APPLE__)  && defined(__MACH__)
-#include <net/if_dl.h>
+void CReflector::SetListenIps(const CIp &ipv4, const CIp &ipv6)
+{
+    m_Ip = ipv4;
+    m_Ipv6 = ipv6;
+    UpdateListenMac();
+}
+
 bool CReflector::UpdateListenMac(void)
 {
-    struct ifaddrs *ifaddr;
-    int  s;
-    char host[NI_MAXHOST];
-    char *ifname = NULL;
-    bool found = false;
-    bool ok = false;
+    std::memset(m_Mac, 0, sizeof(m_Mac));
+    struct ifaddrs *interfaces;
+    if ( getifaddrs(&interfaces) != 0 )
+        return false;
 
-    if ( getifaddrs(&ifaddr) != -1)
+    // Prefer the interface of an explicit IPv4 bind, then try IPv6.
+    bool found = false;
+    for ( const CIp *listen : {&m_Ip, &m_Ipv6} )
     {
-        // Walk through linked list, maintaining head pointer so we can free list later.
-        // until finding our listening AF_INET interface
-        for (struct ifaddrs *ifa = ifaddr; (ifa != NULL) && !found; ifa = ifa->ifa_next)
+        if ( !listen->IsValid() || listen->IsUnspecified() )
+            continue;
+
+        for ( const auto *iface = interfaces; iface != nullptr && !found; iface = iface->ifa_next )
         {
-            if (ifa->ifa_addr == NULL)
+            if ( iface->ifa_addr == nullptr || iface->ifa_addr->sa_family != listen->GetFamily() )
+                continue;
+            CIp addr;
+            addr.SetSockAddr(iface->ifa_addr, listen->GetSockAddrLen());
+            if ( !addr.IsSameAddress(*listen) )
                 continue;
 
-            // is it an AF_INET?
-            if (ifa->ifa_addr->sa_family == AF_INET)
+            for ( const auto *link = interfaces; link != nullptr; link = link->ifa_next )
             {
-                // get IP
-                s = getnameinfo(ifa->ifa_addr,
-                        sizeof(struct sockaddr_in),
-                        host, NI_MAXHOST,
-                        NULL, 0, NI_NUMERICHOST);
-                if (s != 0)
-                {
-                   return false;
-                }
-                // is it our listening ip ?
-                if ( CIp(host) == m_Ip )
-                {
-                    // yes, found it
-                    found = true;
-                    ifname = new char[strlen(ifa->ifa_name)+1];
-                    strcpy(ifname, ifa->ifa_name);
-                }
-            }
-        }
-        freeifaddrs(ifaddr);
-
-        // found our interface ?
-        if ( found )
-        {
-            // yes
-            //std::cout << ifname << " : " << host << std::endl;
-            
-            // Walk again through linked list
-            // until finding our listening AF_LINK interface
-            if ( getifaddrs(&ifaddr) != -1 )
-            {
-                found = false;
-                for (struct ifaddrs *ifa = ifaddr; (ifa != NULL) && !found; ifa = ifa->ifa_next)
-                {
-                    if (ifa->ifa_addr == NULL)
-                        continue;
-                    
-                    if ( !strcmp(ifa->ifa_name, ifname) && (ifa->ifa_addr->sa_family == AF_LINK))
-                    {
-                        ::memcpy((void *)m_Mac, (void *)LLADDR((struct sockaddr_dl *)(ifa)->ifa_addr), sizeof(m_Mac));
-                        ok = true;
-                        found = true;
-                    }
-                }
-                freeifaddrs(ifaddr);
-            }
-        }
-
-        delete [] ifname;
-    }
-    return ok;
-}
+                if ( link->ifa_addr == nullptr || std::strcmp(iface->ifa_name, link->ifa_name) != 0 )
+                    continue;
+#ifdef __linux__
+                if ( link->ifa_addr->sa_family != AF_PACKET )
+                    continue;
+                const auto *mac = reinterpret_cast<const struct sockaddr_ll *>(link->ifa_addr);
+                if ( mac->sll_halen < sizeof(m_Mac) )
+                    continue;
+                std::memcpy(m_Mac, mac->sll_addr, sizeof(m_Mac));
+#elif defined(__APPLE__) && defined(__MACH__)
+                if ( link->ifa_addr->sa_family != AF_LINK )
+                    continue;
+                const auto *mac = reinterpret_cast<const struct sockaddr_dl *>(link->ifa_addr);
+                if ( mac->sdl_alen < sizeof(m_Mac) )
+                    continue;
+                std::memcpy(m_Mac, LLADDR(mac), sizeof(m_Mac));
+#else
+                continue;
 #endif
+                found = true;
+                break;
+            }
+        }
+        if ( found )
+            break;
+    }
+    freeifaddrs(interfaces);
+    return found;
+}

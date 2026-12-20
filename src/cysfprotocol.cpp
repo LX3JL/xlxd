@@ -286,19 +286,23 @@ void CYsfProtocol::RxTask(void)
 
                 if ( foundInGk )
                 {
-                    // Create the YSF peer object with its client attached
-                    CVersion version(1, 0, 0);
-                    char modules[2] = { peerModule, '\0' };
-
-                    CYsfPeer *newPeer = new CYsfPeer(peerCallsign, Ip, modules, version);
-                    newPeer->Alive();
-                    newPeer->SetYsfId(ysfId);
-
-                    std::cout << "YSF peer " << peerCallsign << " connected on module " << peerModule << std::endl;
-
-                    // AddPeer registers peer and its clients in the reflector
                     CPeers *peers2 = g_Reflector.GetPeers();
-                    peers2->AddPeer(newPeer);
+                    // Late replies from another DNS candidate can arrive after a peer connects.
+                    if ( peers2->FindPeer(peerCallsign, PROTOCOL_YSF) == NULL )
+                    {
+                        // Create the YSF peer object with its client attached
+                        CVersion version(1, 0, 0);
+                        char modules[2] = { peerModule, '\0' };
+
+                        CYsfPeer *newPeer = new CYsfPeer(peerCallsign, Ip, modules, version);
+                        newPeer->Alive();
+                        newPeer->SetYsfId(ysfId);
+
+                        std::cout << "YSF peer " << peerCallsign << " connected on module " << peerModule << std::endl;
+
+                        ResetPeerEndpoint(newPeer->GetCallsign());
+                        peers2->AddPeer(newPeer);
+                    }
                     g_Reflector.ReleasePeers();
                 }
                 else
@@ -1776,16 +1780,7 @@ uint32 CYsfProtocol::CalcHash(const uint8 *buffer, int len) const
 
 uint32 CYsfProtocol::IpToStreamId(const CIp &ip) const
 {
-    return ip.GetAddr() ^ (uint32)(MAKEDWORD(ip.GetPort(), ip.GetPort()));
-}
-
-// Build the map key. (addr<<16)|port keeps the same source endpoint
-// keyed identically for header / voice / terminator frames within one
-// transmission, and distinguishes localhost peers using different
-// ephemeral ports.
-static inline uint64_t YsfSourceKey(const CIp &ip)
-{
-    return ((uint64_t)ip.GetAddr() << 16) | (uint64_t)(ip.GetPort() & 0xFFFFu);
+    return EndpointStreamId(ip);
 }
 
 // Allocate a fresh reflector-side stream-id for a NEW header arrival.
@@ -1800,8 +1795,6 @@ uint32 CYsfProtocol::AllocateNewStreamIdForSource(const CIp &ip)
 {
     std::lock_guard<std::mutex> lock(m_SourceStatesMutex);
 
-    const uint64_t key = YsfSourceKey(ip);
-
     // Try up to 65535 attempts; in practice the first attempt almost
     // always succeeds because the active-source set is small.
     for (int attempts = 0; attempts < 65535; attempts++)
@@ -1811,7 +1804,7 @@ uint32 CYsfProtocol::AllocateNewStreamIdForSource(const CIp &ip)
         bool collision = false;
         for (const auto &entry : m_SourceStates)
         {
-            if (entry.first != key && entry.second == candidate)
+            if (!(entry.first == ip) && entry.second == candidate)
             {
                 collision = true;
                 break;
@@ -1819,7 +1812,7 @@ uint32 CYsfProtocol::AllocateNewStreamIdForSource(const CIp &ip)
         }
         if (!collision)
         {
-            m_SourceStates[key] = candidate;
+            m_SourceStates[ip] = candidate;
             return candidate;
         }
     }
@@ -1829,7 +1822,7 @@ uint32 CYsfProtocol::AllocateNewStreamIdForSource(const CIp &ip)
     // UDP port). Fall back to the deterministic hash so we still
     // produce SOMETHING valid.
     uint32 fallback = IpToStreamId(ip);
-    m_SourceStates[key] = fallback;
+    m_SourceStates[ip] = fallback;
     return fallback;
 }
 
@@ -1840,7 +1833,7 @@ uint32 CYsfProtocol::AllocateNewStreamIdForSource(const CIp &ip)
 uint32 CYsfProtocol::LookupStreamIdForSource(const CIp &ip) const
 {
     std::lock_guard<std::mutex> lock(m_SourceStatesMutex);
-    auto it = m_SourceStates.find(YsfSourceKey(ip));
+    auto it = m_SourceStates.find(ip);
     if (it != m_SourceStates.end())
     {
         return it->second;
@@ -1853,7 +1846,7 @@ uint32 CYsfProtocol::LookupStreamIdForSource(const CIp &ip) const
 void CYsfProtocol::ReleaseStreamIdForSource(const CIp &ip)
 {
     std::lock_guard<std::mutex> lock(m_SourceStatesMutex);
-    m_SourceStates.erase(YsfSourceKey(ip));
+    m_SourceStates.erase(ip);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////
@@ -2043,22 +2036,16 @@ void CYsfProtocol::HandleYsfPeerLinks(void)
 
         if ( peers->FindPeer(item->GetCallsign(), PROTOCOL_YSF) == NULL )
         {
-            // resolve again peer's IP in case it's a dynamic IP
-            item->ResolveIp();
-
-            // get the port (custom or default)
-            uint16 port = item->GetPort();
-            if ( port == 0 )
-            {
-                port = YSF_PORT;
-            }
+            const CIp endpoint = NextPeerEndpoint(*item, YSF_PORT);
+            if ( !endpoint.IsValid() )
+                continue;
 
             // send poll packet to initiate connection
             std::cout << "YSF connecting to peer " << item->GetCallsign()
-                      << " @ " << item->GetIp() << ":" << port
+                      << " @ " << endpoint.ToEndpointString()
                       << " on module " << item->GetModules() << std::endl;
             EncodePollPacket(&buffer, g_Reflector.GetCallsign());
-            m_Socket.Send(buffer, item->GetIp(), port);
+            m_Socket.Send(buffer, endpoint);
         }
     }
 
@@ -2158,7 +2145,7 @@ CCallsignListItem *CYsfProtocol::FindYsfPeerByIp(CPeerCallsignList *list, const 
         // Check if this is a YSF peer (callsign starts with "YSF")
         if ( IsYsfPeerCallsign(item->GetCallsign()) )
         {
-            if ( item->GetIp().GetAddr() == ip.GetAddr() )
+            if ( item->HasAddress(ip) )
             {
                 uint16 itemPort = item->GetPort();
                 if ( itemPort == 0 || ::htons(itemPort) == ip.GetPort() )
